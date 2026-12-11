@@ -7,6 +7,7 @@ mod control;
 mod input;
 mod link;
 mod policy;
+mod web;
 
 use config::Config;
 use policy::Mode;
@@ -96,7 +97,7 @@ fn state(window: WebviewWindow, shared: State<Shared>) -> Result<Value, String> 
     let inner = shared.0.lock().unwrap();
     let c = &inner.config;
     Ok(json!({
-        "connected": !c.token.is_empty(), "url": c.url, "name": c.name, "mode": c.mode, "remote": c.remote, "paused": c.paused, "control": c.control,
+        "connected": !c.token.is_empty(), "url": c.url, "name": c.name, "mode": c.mode, "remote": c.remote, "paused": c.paused, "control": c.control, "web": c.web,
         "status": inner.status, "error": inner.error, "log": inner.log, "hostname": hostname(),
     }))
 }
@@ -158,6 +159,7 @@ async fn connect(window: WebviewWindow, shared: State<'_, Shared>, url: String, 
         c.remote = false;
         c.paused = false;
         c.control = false;
+        c.web = false;
         c.restore.clear();
     });
     Ok(())
@@ -176,15 +178,32 @@ async fn open_instance(window: WebviewWindow, shared: State<'_, Shared>) -> Resu
 }
 
 #[tauri::command]
-fn set(window: WebviewWindow, shared: State<Shared>, mode: Option<Mode>, remote: Option<bool>, paused: Option<bool>) -> Result<(), String> {
+fn set(window: WebviewWindow, shared: State<Shared>, mode: Option<Mode>, remote: Option<bool>, paused: Option<bool>, web: Option<bool>) -> Result<(), String> {
     guard(&window)?;
+    if web == Some(true) && web::find().is_none() {
+        return Err("Aucun navigateur compatible : installe Chromium, Chrome, Brave ou Edge.".into());
+    }
     shared.update(|c| {
         c.mode = mode.unwrap_or(c.mode);
         c.remote = remote.unwrap_or(c.remote);
         c.paused = paused.unwrap_or(c.paused);
+        c.web = web.unwrap_or(c.web);
     });
     link::announce(&shared);
+    if web == Some(false) {
+        std::thread::spawn(web::shut);
+    }
     Ok(())
+}
+
+/// Shows the Poks' browser, so the user can sign in there.
+#[tauri::command]
+async fn open_browser(window: WebviewWindow, shared: State<'_, Shared>) -> Result<(), String> {
+    guard(&window)?;
+    if !shared.config().web {
+        return Err("Active d'abord le navigateur.".into());
+    }
+    web::open_for_user(None)
 }
 
 /// Mouse and keyboard on or off. Turning it on makes the system ask for permission.
@@ -214,8 +233,10 @@ async fn disconnect(window: WebviewWindow, shared: State<'_, Shared>) -> Result<
     shared.update(|c| {
         c.token.clear();
         c.control = false;
+        c.web = false;
         c.restore.clear();
     });
+    web::shut();
     control::stop().await;
     shared.set_status("off", "");
     // Forget the web session too.
@@ -261,7 +282,7 @@ fn main() {
 
     tauri::Builder::default()
         .manage(shared)
-        .invoke_handler(tauri::generate_handler![state, check_instance, connect, open_instance, set, set_control, disconnect])
+        .invoke_handler(tauri::generate_handler![state, check_instance, connect, open_instance, set, set_control, open_browser, disconnect])
         .setup(|app| {
             create_window(app.handle())?;
             // Already connected: go straight to the web interface.

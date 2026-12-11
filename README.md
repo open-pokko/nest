@@ -60,8 +60,9 @@ The mode is chosen **on the computer**, and the computer enforces it. Neither th
 
 Except in *Sans limite*, reading keys and passwords (`~/.ssh`, browser profiles, `.env`…) always asks.
 
-Three switches, all off by default:
+Four switches, all off by default:
 
+- **Navigateur**: your Poks browse the web in a window you can watch (see below).
 - **Souris et clavier**: your Poks see your screen and drive it (see below).
 - **Contrôle à distance**: you type commands from the web interface.
 - **En pause**: nothing runs at all.
@@ -69,6 +70,25 @@ Three switches, all off by default:
 <p align="center">
   <img src="docs/settings.png" alt="The settings: modes, remote control, pause and activity log" width="80%">
 </p>
+
+## Browser
+
+Switch on **Navigateur** and ask a Pok to look something up: a browser window opens and you watch it work. It uses the Chrome, Chromium, Brave or Edge you already have.
+
+The Pok doesn't need to see the screen. It reads the page as text, with every button, link and field numbered, so **any model that can use tools** works, and it never misses a click.
+
+The window has **its own empty profile**: not your accounts, cookies or passwords. Click **Connecter mes comptes** and sign in to the sites you want to trust it with, and it stays signed in. Your Poks can't use it to open your Open-Pokko instance.
+
+A captcha, a password or a code sent to your phone? The Pok pauses and asks you: do it in the window, click **C'est fait**, and it carries on. When it has finished answering, the window closes, unless you asked it to leave the page up.
+
+| Mode | What it can do |
+|---|---|
+| **Plan** | read the page that is already open |
+| **Demander** | asks before opening, clicking or typing |
+| **Auto** | browses alone, asks before sending, paying, deleting or signing in |
+| **Sans limite** | never asks |
+
+*Auto* recognises risky buttons by their label and their form. It is a good guard, not a perfect one.
 
 ## Mouse and keyboard
 

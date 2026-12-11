@@ -18,6 +18,9 @@ pub struct Config {
     /// Poks may see the screen and use the mouse and keyboard.
     #[serde(default)]
     pub control: bool,
+    /// Poks may drive a browser window of their own.
+    #[serde(default)]
+    pub web: bool,
     /// Lets the system give the control back without asking again.
     #[serde(default)]
     pub restore: String,
