@@ -6,6 +6,7 @@ mod config;
 mod control;
 mod input;
 mod link;
+mod media;
 mod policy;
 mod web;
 
@@ -275,6 +276,8 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn main() {
+    // Before anything else: it changes the environment the web view will inherit.
+    media::use_system_gstreamer();
     let shared = Shared::default();
     shared.0.lock().unwrap().config = Config::load();
     let background = shared.clone();

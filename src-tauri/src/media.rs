@@ -1,0 +1,116 @@
+//! Sound and microphone inside the AppImage.
+//!
+//! The AppImage ships its own WebKit and GStreamer *libraries* but no GStreamer *plugins*, and its
+//! launcher points GStreamer at a plugin folder inside the image that does not exist. The result: no
+//! sound (WAV files cannot even be decoded), no microphone, no recording. Everything works when the
+//! plugins of the system are used instead, so that is what we do, before the web view starts.
+
+use std::path::{Path, PathBuf};
+
+/// Where distributions keep GStreamer plugins, and the helper that scans them.
+const PLUGINS: &[&str] = &[
+    "/usr/lib/gstreamer-1.0",
+    "/usr/lib64/gstreamer-1.0",
+    "/usr/lib/x86_64-linux-gnu/gstreamer-1.0",
+    "/usr/lib/aarch64-linux-gnu/gstreamer-1.0",
+    "/usr/lib/arm-linux-gnueabihf/gstreamer-1.0",
+];
+const SCANNERS: &[&str] = &[
+    "/usr/lib/gstreamer-1.0/gst-plugin-scanner",
+    "/usr/lib64/gstreamer-1.0/gst-plugin-scanner",
+    "/usr/libexec/gstreamer-1.0/gst-plugin-scanner",
+    "/usr/lib/x86_64-linux-gnu/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner",
+    "/usr/lib/aarch64-linux-gnu/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner",
+    "/usr/lib/arm-linux-gnueabihf/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner",
+];
+
+/// What to tell GStreamer: the plugin folder and, when there is one, the scanner.
+#[derive(Debug, PartialEq)]
+pub struct Choice {
+    pub plugins: PathBuf,
+    pub scanner: Option<PathBuf>,
+}
+
+/// Picks the system plugins, if there are any. `appdir` is the mounted image: its own (missing) folder
+/// is not a choice, and when the image does carry plugins we leave everything alone.
+pub fn choose(exists: impl Fn(&Path) -> bool, appdir: Option<&Path>) -> Option<Choice> {
+    if let Some(dir) = appdir {
+        if exists(&dir.join("usr/lib/gstreamer-1.0")) {
+            return None;
+        }
+    }
+    let plugins = PLUGINS.iter().map(Path::new).find(|p| exists(&p.join("libgstapp.so")))?;
+    let scanner = SCANNERS.iter().map(Path::new).find(|p| exists(p)).map(Path::to_path_buf);
+    Some(Choice { plugins: plugins.to_path_buf(), scanner })
+}
+
+/// Must run first thing in `main`, before any thread starts (it changes the environment).
+pub fn use_system_gstreamer() {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
+    // Not an AppImage: WebKit already finds the plugins of the system.
+    if appdir.is_none() {
+        return;
+    }
+    let Some(choice) = choose(|p| p.exists(), appdir.as_deref()) else { return };
+    // SAFETY: called at the start of `main`, while the program is still single-threaded.
+    unsafe {
+        std::env::set_var("GST_PLUGIN_SYSTEM_PATH_1_0", &choice.plugins);
+        std::env::set_var("GST_PLUGIN_SYSTEM_PATH", &choice.plugins);
+        match &choice.scanner {
+            Some(scanner) => std::env::set_var("GST_PLUGIN_SCANNER", scanner),
+            // Without the helper, load the plugins in the process itself rather than failing to start it.
+            None => std::env::set_var("GST_REGISTRY_FORK", "no"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn fs(files: &[&str]) -> impl Fn(&Path) -> bool {
+        let set: HashSet<PathBuf> = files.iter().map(PathBuf::from).collect();
+        move |p| set.contains(p)
+    }
+
+    #[test]
+    fn arch_style_layout() {
+        let exists = fs(&["/usr/lib/gstreamer-1.0/libgstapp.so", "/usr/lib/gstreamer-1.0/gst-plugin-scanner"]);
+        let c = choose(exists, Some(Path::new("/tmp/.mount_x"))).unwrap();
+        assert_eq!(c.plugins, Path::new("/usr/lib/gstreamer-1.0"));
+        assert_eq!(c.scanner.as_deref(), Some(Path::new("/usr/lib/gstreamer-1.0/gst-plugin-scanner")));
+    }
+
+    #[test]
+    fn debian_style_layout() {
+        let exists = fs(&[
+            "/usr/lib/x86_64-linux-gnu/gstreamer-1.0/libgstapp.so",
+            "/usr/lib/x86_64-linux-gnu/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner",
+        ]);
+        let c = choose(exists, Some(Path::new("/tmp/.mount_x"))).unwrap();
+        assert_eq!(c.plugins, Path::new("/usr/lib/x86_64-linux-gnu/gstreamer-1.0"));
+        assert!(c.scanner.is_some());
+    }
+
+    #[test]
+    fn plugins_without_scanner() {
+        let exists = fs(&["/usr/lib64/gstreamer-1.0/libgstapp.so"]);
+        let c = choose(exists, None).unwrap();
+        assert_eq!(c.scanner, None);
+    }
+
+    #[test]
+    fn image_with_its_own_plugins_is_left_alone() {
+        let exists = fs(&["/tmp/.mount_x/usr/lib/gstreamer-1.0", "/usr/lib/gstreamer-1.0/libgstapp.so"]);
+        assert_eq!(choose(exists, Some(Path::new("/tmp/.mount_x"))), None);
+    }
+
+    #[test]
+    fn no_plugins_on_the_system() {
+        assert_eq!(choose(fs(&[]), Some(Path::new("/tmp/.mount_x"))), None);
+    }
+}
