@@ -16,6 +16,16 @@ pub fn agent(timeout: u64) -> ureq::Agent {
         .into()
 }
 
+/// Is there really an Open-Pokko at this address?
+pub fn check(url: &str) -> Result<(), String> {
+    let mut response = agent(15).get(&format!("{url}/api/setup")).call().map_err(|e| format!("Personne ne répond à cette adresse ({e})."))?;
+    let json: Result<Value, _> = response.body_mut().read_json();
+    match (response.status().is_success(), json) {
+        (true, Ok(Value::Object(_))) => Ok(()),
+        _ => Err("Cette adresse répond, mais ce n'est pas Open-Pokko.".into()),
+    }
+}
+
 /// A POST to the instance. Errors come back as readable sentences.
 pub fn post(url: &str, path: &str, token: Option<&str>, body: Value, timeout: u64) -> Result<Value, (u16, String)> {
     let mut request = agent(timeout).post(&format!("{url}{path}"));
@@ -72,16 +82,20 @@ fn handle(shared: &Shared, job: &Value) -> Value {
 
 /// Runs for as long as the app is open.
 pub fn listen(shared: Shared) {
+    // The first call is answered right away, so "connected" shows without waiting.
+    let mut greeted = false;
     loop {
         let config = shared.config();
         if config.token.is_empty() {
+            greeted = false;
             shared.set_status("off", "");
             std::thread::sleep(Duration::from_millis(500));
             continue;
         }
-        let state = json!({ "mode": config.mode, "remote": config.remote, "paused": config.paused });
+        let state = json!({ "mode": config.mode, "remote": config.remote, "paused": config.paused, "hello": !greeted });
         match post(&config.url, "/api/nest/poll", Some(&config.token), state, 40) {
             Ok(answer) => {
+                greeted = true;
                 shared.set_status("online", "");
                 let job = answer["job"].clone();
                 if job.is_object() {
@@ -101,6 +115,7 @@ pub fn listen(shared: Shared) {
                 shared.set_status("off", "Cet ordinateur a été retiré. Reconnecte-le.");
             }
             Err((_, message)) => {
+                greeted = false;
                 shared.set_status("offline", &message);
                 std::thread::sleep(Duration::from_secs(5));
             }

@@ -9,8 +9,10 @@ Built with [Tauri](https://tauri.app) (Rust and the system webview, no Electron)
 ## Use it
 
 1. Download or build `Pokko-Nest.AppImage`, then `chmod +x Pokko-Nest.AppImage && ./Pokko-Nest.AppImage`.
-2. Enter the address of your Open-Pokko instance, your email and your password.
-3. The web interface opens, already signed in. In a Pok's notebook, switch **Ordinateur** on.
+2. Follow the welcome screens: instance address, sign in, choose a permission mode.
+3. The web interface opens in the same window, already signed in. In a Pok's notebook, switch **Ordinateur** on.
+
+To come back to the computer's settings, use the laptop button at the top right, or press `Ctrl + ,`.
 
 ## Permissions
 

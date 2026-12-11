@@ -1,6 +1,6 @@
 {
   "identifier": "nest",
-  "description": "Only the local settings window may talk to the app. The web interface of the instance gets nothing.",
-  "windows": ["nest"],
+  "description": "Only the local pages of the app may talk to it. The web interface of the instance, shown in the same window, gets nothing.",
+  "windows": ["main"],
   "permissions": ["core:default"]
 }

@@ -12,8 +12,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::menu::{Menu, MenuItem, Submenu};
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 #[derive(Clone, Serialize)]
 pub struct Entry {
@@ -62,113 +61,166 @@ impl Shared {
     }
 }
 
+/// One window shows both the app's own pages and the web interface of the instance.
+/// The web page cannot call the app; it can only ask to show the settings, by going to this address.
+const SETTINGS_HOST: &str = "nest.pokko.invalid";
+
+/// Runs in every page: tells the web interface it is inside Nest, and adds Ctrl+, for the settings.
+const BRIDGE: &str = r#"
+window.__POKKO_NEST__ = true;
+window.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === ",") { e.preventDefault(); location.href = "https://nest.pokko.invalid/settings"; }
+});
+"#;
+
+/// Address of the app's own page, as the webview knows it.
+struct Home(Url);
+
+fn is_local(url: &Url) -> bool {
+    url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")
+}
+
+/// Every command checks that it comes from the app's own page, never from a web page.
+fn guard(window: &WebviewWindow) -> Result<(), String> {
+    match window.url() {
+        Ok(url) if is_local(&url) => Ok(()),
+        _ => Err("Refusé.".into()),
+    }
+}
+
 #[tauri::command]
-fn state(shared: State<Shared>) -> Value {
+fn state(window: WebviewWindow, shared: State<Shared>) -> Result<Value, String> {
+    guard(&window)?;
     let inner = shared.0.lock().unwrap();
     let c = &inner.config;
-    json!({
+    Ok(json!({
         "connected": !c.token.is_empty(), "url": c.url, "name": c.name, "mode": c.mode, "remote": c.remote, "paused": c.paused,
-        "status": inner.status, "error": inner.error, "log": inner.log,
-    })
+        "status": inner.status, "error": inner.error, "log": inner.log, "hostname": hostname(),
+    }))
 }
 
 fn hostname() -> String {
     std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "Mon ordi".into())
 }
 
-fn normalize(url: &str) -> String {
+fn normalize(url: &str) -> Result<String, String> {
     let url = url.trim().trim_end_matches('/');
-    if url.starts_with("http://") || url.starts_with("https://") {
+    let url = if url.starts_with("http://") || url.starts_with("https://") {
         url.into()
     } else if url.starts_with("localhost") || url.starts_with("127.") || url.starts_with("192.168.") {
         format!("http://{url}")
     } else {
         format!("https://{url}")
+    };
+    // A password must not travel in clear over the internet.
+    let parsed = Url::parse(&url).map_err(|_| "Cette adresse n'est pas valide.".to_string())?;
+    let host = parsed.host_str().unwrap_or("");
+    let local = host == "localhost" || host == "[::1]" || host.ends_with(".local")
+        || host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback() || ip.is_private());
+    if parsed.scheme() == "http" && !local {
+        return Err("Utilise une adresse en https:// : en http, ton mot de passe circulerait en clair.".into());
     }
+    Ok(url)
 }
 
-/// Opens the web interface of the instance, already logged in.
-fn show_instance(app: &AppHandle, url: &str, code: &str) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("instance") {
-        let _ = window.show();
-        return window.set_focus().map_err(|e| e.to_string());
-    }
-    let address = format!("{url}/api/nest/session?code={code}").parse().map_err(|_| "Adresse invalide.".to_string())?;
-    let settings = MenuItem::with_id(app, "settings", "Réglages de Nest", true, Some("CmdOrCtrl+,")).map_err(|e| e.to_string())?;
-    let menu = Submenu::with_items(app, "Nest", true, &[&settings]).and_then(|s| Menu::with_items(app, &[&s])).map_err(|e| e.to_string())?;
-    WebviewWindowBuilder::new(app, "instance", WebviewUrl::External(address))
-        .title("Open-Pokko")
-        .inner_size(1280.0, 820.0)
-        .menu(menu)
-        .on_menu_event(|window, event| {
-            if event.id() == "settings" {
-                if let Some(nest) = window.app_handle().get_webview_window("nest") {
-                    let _ = nest.show();
-                    let _ = nest.set_focus();
-                }
-            }
-        })
-        // Lets files be dropped on the chat.
-        .disable_drag_drop_handler()
-        .build()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+/// Replaces the content of the window with the web interface, already logged in.
+fn show_instance(window: &WebviewWindow, url: &str, code: &str) -> Result<(), String> {
+    let address = Url::parse(&format!("{url}/api/nest/session?code={code}")).map_err(|_| "Adresse invalide.".to_string())?;
+    window.navigate(address).map_err(|e| e.to_string())
 }
 
 // The commands below are `async` so that the network never freezes the window.
 
+/// First step of the welcome screens.
 #[tauri::command]
-async fn connect(app: AppHandle, shared: State<'_, Shared>, url: String, email: String, password: String, name: String) -> Result<(), String> {
-    let url = normalize(&url);
+async fn check_instance(window: WebviewWindow, url: String) -> Result<String, String> {
+    guard(&window)?;
+    let url = normalize(&url)?;
+    link::check(&url)?;
+    Ok(url)
+}
+
+#[tauri::command]
+async fn connect(window: WebviewWindow, shared: State<'_, Shared>, url: String, email: String, password: String, name: String) -> Result<(), String> {
+    guard(&window)?;
+    let url = normalize(&url)?;
     let name = if name.trim().is_empty() { hostname() } else { name.trim().to_string() };
-    // A password must not travel in clear over the internet.
-    let local = ["http://localhost", "http://127.", "http://192.168.", "http://10.", "http://[::1]"].iter().any(|p| url.starts_with(p)) || url.contains(".local");
-    if url.starts_with("http://") && !local {
-        return Err("Utilise une adresse en https:// : en http, ton mot de passe circulerait en clair.".into());
-    }
     let body = json!({ "email": email, "password": password, "name": name, "platform": std::env::consts::OS });
     let answer = link::post(&url, "/api/nest/pair", None, body, 20).map_err(|e| e.1)?;
     let token = answer["token"].as_str().ok_or("Réponse inattendue du serveur. Est-il à jour ?")?.to_string();
     shared.update(|c| {
-        c.url = url.clone();
+        c.url = url;
         c.token = token;
         c.name = name;
         c.mode = Mode::Ask;
         c.remote = false;
         c.paused = false;
     });
-    show_instance(&app, &url, answer["code"].as_str().unwrap_or(""))
+    Ok(())
 }
 
-#[tauri::command]
-async fn open_instance(app: AppHandle, shared: State<'_, Shared>) -> Result<(), String> {
+fn open(window: &WebviewWindow, shared: &Shared) -> Result<(), String> {
     let config = shared.config();
-    if app.get_webview_window("instance").is_some() {
-        return show_instance(&app, &config.url, "");
-    }
     let answer = link::post(&config.url, "/api/nest/open", Some(&config.token), json!({}), 20).map_err(|e| e.1)?;
-    show_instance(&app, &config.url, answer["code"].as_str().unwrap_or(""))
+    show_instance(window, &config.url, answer["code"].as_str().unwrap_or(""))
 }
 
 #[tauri::command]
-fn set(shared: State<Shared>, mode: Option<Mode>, remote: Option<bool>, paused: Option<bool>) {
+async fn open_instance(window: WebviewWindow, shared: State<'_, Shared>) -> Result<(), String> {
+    guard(&window)?;
+    open(&window, &shared)
+}
+
+#[tauri::command]
+fn set(window: WebviewWindow, shared: State<Shared>, mode: Option<Mode>, remote: Option<bool>, paused: Option<bool>) -> Result<(), String> {
+    guard(&window)?;
     shared.update(|c| {
         c.mode = mode.unwrap_or(c.mode);
         c.remote = remote.unwrap_or(c.remote);
         c.paused = paused.unwrap_or(c.paused);
     });
+    Ok(())
 }
 
 #[tauri::command]
-async fn disconnect(app: AppHandle, shared: State<'_, Shared>) -> Result<(), String> {
+async fn disconnect(window: WebviewWindow, shared: State<'_, Shared>) -> Result<(), String> {
+    guard(&window)?;
     let config = shared.config();
     let _ = link::post(&config.url, "/api/nest/leave", Some(&config.token), json!({}), 10);
     shared.update(|c| c.token.clear());
     shared.set_status("off", "");
-    if let Some(window) = app.get_webview_window("instance") {
-        let _ = window.clear_all_browsing_data();
-        let _ = window.destroy();
-    }
+    // Forget the web session too.
+    let _ = window.clear_all_browsing_data();
+    Ok(())
+}
+
+fn create_window(app: &AppHandle) -> tauri::Result<()> {
+    let handle = app.clone();
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("Pokko Nest")
+        .inner_size(1200.0, 800.0)
+        .min_inner_size(400.0, 600.0)
+        .center()
+        .initialization_script(BRIDGE)
+        // Lets files be dropped on the chat.
+        .disable_drag_drop_handler()
+        .on_navigation(move |url| {
+            if url.host_str() != Some(SETTINGS_HOST) {
+                return true;
+            }
+            let app = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.navigate(app.state::<Home>().0.clone());
+                }
+            });
+            false
+        })
+        .build()?;
+    // The address of our page is only known once the window exists.
+    let fallback = if cfg!(windows) { "http://tauri.localhost/index.html" } else { "tauri://localhost/index.html" };
+    let home = window.url().ok().filter(is_local).unwrap_or_else(|| Url::parse(fallback).unwrap());
+    app.manage(Home(home));
     Ok(())
 }
 
@@ -180,36 +232,19 @@ fn main() {
 
     tauri::Builder::default()
         .manage(shared)
-        .invoke_handler(tauri::generate_handler![state, connect, open_instance, set, disconnect])
+        .invoke_handler(tauri::generate_handler![state, check_instance, connect, open_instance, set, disconnect])
         .setup(|app| {
+            create_window(app.handle())?;
             // Already connected: go straight to the web interface.
-            let handle = app.handle().clone();
+            let window = app.get_webview_window("main").expect("the window was just created");
             let shared = app.state::<Shared>().inner().clone();
             if !shared.config().token.is_empty() {
                 std::thread::spawn(move || {
-                    let config = shared.config();
-                    if let Ok(answer) = link::post(&config.url, "/api/nest/open", Some(&config.token), json!({}), 20) {
-                        let code = answer["code"].as_str().unwrap_or("").to_string();
-                        let target = handle.clone();
-                        let _ = handle.run_on_main_thread(move || {
-                            let _ = show_instance(&target, &config.url, &code);
-                        });
-                    }
+                    // If the server is down, we simply stay on the settings page.
+                    let _ = open(&window, &shared);
                 });
             }
             Ok(())
-        })
-        .on_window_event(|window, event| {
-            // Closing the settings only hides them while the main window is open.
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let app = window.app_handle();
-                if window.label() == "nest" && app.get_webview_window("instance").is_some() {
-                    api.prevent_close();
-                    let _ = window.hide();
-                } else if window.label() == "instance" && app.get_webview_window("nest").is_some_and(|w| !w.is_visible().unwrap_or(false)) {
-                    app.exit(0);
-                }
-            }
         })
         .run(tauri::generate_context!())
         .expect("Pokko Nest could not start");
