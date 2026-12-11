@@ -1,0 +1,109 @@
+//! The link with the instance. The computer calls the server (never the other way round),
+//! waits for something to do, does it, and sends the answer back.
+
+use crate::actions::Job;
+use crate::policy::{judge, Verdict};
+use crate::Shared;
+use serde_json::{json, Value};
+use std::time::Duration;
+
+pub fn agent(timeout: u64) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(timeout)))
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .build()
+        .into()
+}
+
+/// A POST to the instance. Errors come back as readable sentences.
+pub fn post(url: &str, path: &str, token: Option<&str>, body: Value, timeout: u64) -> Result<Value, (u16, String)> {
+    let mut request = agent(timeout).post(&format!("{url}{path}"));
+    if let Some(token) = token {
+        request = request.header("Authorization", &format!("Bearer {token}"));
+    }
+    let mut response = request.send_json(body).map_err(|e| (0, format!("Serveur injoignable ({e}).")))?;
+    let status = response.status().as_u16();
+    let json: Value = response.body_mut().with_config().limit(20_000_000).read_json().unwrap_or(Value::Null);
+    if (200..300).contains(&status) {
+        Ok(json)
+    } else {
+        let message = json["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("Le serveur a répondu {status}. Est-il à jour ?"));
+        Err((status, message))
+    }
+}
+
+fn handle(shared: &Shared, job: &Value) -> Value {
+    let home = dirs::home_dir().unwrap_or_default();
+    let config = shared.config();
+    let kind = job["kind"].as_str().unwrap_or("");
+    let from_user = job["from"] == "user";
+    let who = job["by"].as_str().unwrap_or("Un Pok").to_string();
+    let parsed = match Job::parse(kind, &job["args"], &home) {
+        Ok(parsed) => parsed,
+        Err(error) => return json!({ "error": error }),
+    };
+    if config.paused {
+        return json!({ "error": "L'ordinateur est en pause." });
+    }
+    // Commands typed on the web need their own switch.
+    if from_user && kind != "screen" && !config.remote {
+        return json!({ "error": "Le contrôle à distance est coupé. Active-le dans Pokko Nest, sur l'ordinateur." });
+    }
+    let verdict = judge(config.mode, &parsed.action(), &home);
+    // The server only wants to know whether it has to ask first.
+    if job["check"] == true {
+        return match verdict {
+            Verdict::Allow => json!({ "verdict": "allow" }),
+            Verdict::Ask => json!({ "verdict": "ask" }),
+            Verdict::Deny(reason) => json!({ "verdict": "deny", "error": reason }),
+        };
+    }
+    match verdict {
+        Verdict::Deny(reason) if !from_user => return json!({ "error": reason }),
+        Verdict::Ask if !from_user && job["approved"] != true => return json!({ "error": "Cette action demande l'accord de l'utilisateur." }),
+        _ => {}
+    }
+    let summary = parsed.summary();
+    let result = parsed.execute(&home);
+    shared.log(if from_user { "Toi" } else { &who }, &summary, result.is_ok());
+    result.unwrap_or_else(|error| json!({ "error": error }))
+}
+
+/// Runs for as long as the app is open.
+pub fn listen(shared: Shared) {
+    loop {
+        let config = shared.config();
+        if config.token.is_empty() {
+            shared.set_status("off", "");
+            std::thread::sleep(Duration::from_millis(500));
+            continue;
+        }
+        let state = json!({ "mode": config.mode, "remote": config.remote, "paused": config.paused });
+        match post(&config.url, "/api/nest/poll", Some(&config.token), state, 40) {
+            Ok(answer) => {
+                shared.set_status("online", "");
+                let job = answer["job"].clone();
+                if job.is_object() {
+                    let shared = shared.clone();
+                    // Each job on its own thread: a long command doesn't block the next one.
+                    std::thread::spawn(move || {
+                        let result = handle(&shared, &job);
+                        let config = shared.config();
+                        let body = json!({ "id": job["id"], "result": result });
+                        let _ = post(&config.url, "/api/nest/result", Some(&config.token), body, 60);
+                    });
+                }
+            }
+            Err((401, _)) => {
+                // Removed from the web interface: forget the token.
+                shared.update(|c| c.token.clear());
+                shared.set_status("off", "Cet ordinateur a été retiré. Reconnecte-le.");
+            }
+            Err((_, message)) => {
+                shared.set_status("offline", &message);
+                std::thread::sleep(Duration::from_secs(5));
+            }
+        }
+    }
+}
