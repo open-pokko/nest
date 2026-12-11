@@ -59,6 +59,10 @@ pub fn use_system_gstreamer() {
     unsafe {
         std::env::set_var("GST_PLUGIN_SYSTEM_PATH_1_0", &choice.plugins);
         std::env::set_var("GST_PLUGIN_SYSTEM_PATH", &choice.plugins);
+        // The launcher points Python at the image; the system's Python plugin (scanned by the helper)
+        // would crash on it and flood the terminal. Nothing in Nest uses Python.
+        std::env::remove_var("PYTHONHOME");
+        std::env::remove_var("PYTHONPATH");
         match &choice.scanner {
             Some(scanner) => std::env::set_var("GST_PLUGIN_SCANNER", scanner),
             // Without the helper, load the plugins in the process itself rather than failing to start it.
