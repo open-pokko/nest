@@ -70,7 +70,7 @@ Two switches: **Contrôle à distance** lets you type commands from the web inte
 
 A Pok is an AI: it can be wrong, and a web page or a file it reads can try to trick it. Read what you approve, and keep *Sans limite* for a machine you can afford to break. Anyone who can sign in to your instance can use a connected computer, so use a strong password and HTTPS.
 
-Would rather keep your machine out of it? Give your Poks [their own computer](https://github.com/open-pokko/pokko-burrow).
+Would rather keep your machine out of it? Give your Poks [their own computer](https://github.com/open-pokko/burrow).
 
 ## Build
 
