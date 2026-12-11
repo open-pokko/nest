@@ -15,6 +15,12 @@ pub struct Config {
     pub remote: bool,
     /// Nothing runs while paused.
     pub paused: bool,
+    /// Poks may see the screen and use the mouse and keyboard.
+    #[serde(default)]
+    pub control: bool,
+    /// Lets the system give the control back without asking again.
+    #[serde(default)]
+    pub restore: String,
 }
 
 fn file() -> PathBuf {

@@ -1,7 +1,9 @@
 //! The link with the instance. The computer calls the server (never the other way round),
 //! waits for something to do, does it, and sends the answer back.
 
-use crate::actions::Job;
+use crate::actions::{self, Job};
+use crate::config::Config;
+use crate::control;
 use crate::policy::{judge, Verdict};
 use crate::Shared;
 use serde_json::{json, Value};
@@ -60,6 +62,11 @@ fn handle(shared: &Shared, job: &Value) -> Value {
     if from_user && kind != "screen" && !config.remote {
         return json!({ "error": "Le contrôle à distance est coupé. Active-le dans Pokko Nest, sur l'ordinateur." });
     }
+    let input = matches!(parsed, Job::Input(_));
+    // Mouse and keyboard have their own switch, and are for Poks only.
+    if input && (!config.control || from_user) {
+        return json!({ "error": "La souris et le clavier sont désactivés. L'interrupteur est dans Pokko Nest, sur l'ordinateur." });
+    }
     let verdict = judge(config.mode, &parsed.action(), &home);
     // The server only wants to know whether it has to ask first.
     if job["check"] == true {
@@ -74,10 +81,50 @@ fn handle(shared: &Shared, job: &Value) -> Value {
         Verdict::Ask if !from_user && job["approved"] != true => return json!({ "error": "Cette action demande l'accord de l'utilisateur." }),
         _ => {}
     }
+    if input {
+        // After a restart, take the control back first.
+        match tauri::async_runtime::block_on(control::start(&config.restore)) {
+            Ok(restore) => shared.update(|c| c.restore = restore),
+            Err(error) => return json!({ "error": error }),
+        }
+    }
     let summary = parsed.summary();
-    let result = parsed.execute(&home);
+    let screen = matches!(parsed, Job::Screen);
+    let shows = input || matches!(parsed, Job::Open(_));
+    let mut result = parsed.execute(&home);
     shared.log(if from_user { "Toi" } else { &who }, &summary, result.is_ok());
+    // With the control on, a Pok gets pictures it can click on, and sees what its action did.
+    if config.control && !from_user && result.is_ok() && (screen || shows) {
+        if shows {
+            std::thread::sleep(Duration::from_millis(if input { 900 } else { 3000 }));
+        }
+        let seen = actions::screenshot().and_then(|png| control::picture(&png));
+        match (seen, &mut result) {
+            (Ok((image, width, height)), Ok(value)) => {
+                value["image"] = image.into();
+                value["width"] = width.into();
+                value["height"] = height.into();
+            }
+            (Err(error), _) if screen => result = Err(error),
+            _ => {}
+        }
+    }
     result.unwrap_or_else(|error| json!({ "error": error }))
+}
+
+fn describe(config: &Config, hello: bool) -> Value {
+    json!({ "mode": config.mode, "remote": config.remote, "paused": config.paused, "control": config.control && !config.paused, "hello": hello })
+}
+
+/// Tells the server about a changed setting right away.
+pub fn announce(shared: &Shared) {
+    let config = shared.config();
+    if config.token.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let _ = post(&config.url, "/api/nest/poll", Some(&config.token), describe(&config, true), 15);
+    });
 }
 
 /// Runs for as long as the app is open.
@@ -92,8 +139,7 @@ pub fn listen(shared: Shared) {
             std::thread::sleep(Duration::from_millis(500));
             continue;
         }
-        let state = json!({ "mode": config.mode, "remote": config.remote, "paused": config.paused, "hello": !greeted });
-        match post(&config.url, "/api/nest/poll", Some(&config.token), state, 40) {
+        match post(&config.url, "/api/nest/poll", Some(&config.token), describe(&config, !greeted), 40) {
             Ok(answer) => {
                 greeted = true;
                 shared.set_status("online", "");

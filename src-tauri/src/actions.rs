@@ -1,5 +1,6 @@
 //! Doing things on the computer, once the policy has said yes.
 
+use crate::input::Input;
 use crate::policy::{resolve, Action};
 use base64::Engine;
 use serde_json::{json, Value};
@@ -20,6 +21,7 @@ pub enum Job {
     Write(PathBuf, String),
     Run(String),
     Open(String),
+    Input(Input),
 }
 
 impl Job {
@@ -45,6 +47,7 @@ impl Job {
                     Job::Open(path.to_string_lossy().into())
                 }
             }
+            "click" | "type" | "key" | "scroll" => Job::Input(Input::parse(kind, args)?),
             other => return Err(format!("Action inconnue : {other}.")),
         })
     }
@@ -58,6 +61,7 @@ impl Job {
             // Opening a file can start a program: treat it like running something.
             Job::Open(t) if t.starts_with("http") => Action::Open,
             Job::Open(t) => Action::Run(t),
+            Job::Input(_) => Action::Input,
         }
     }
 
@@ -70,6 +74,7 @@ impl Job {
             Job::Write(p, _) => format!("Écrire {}", p.display()),
             Job::Run(c) => format!("$ {c}"),
             Job::Open(t) => format!("Ouvrir {t}"),
+            Job::Input(input) => input.summary(),
         }
     }
 
@@ -86,6 +91,10 @@ impl Job {
                 Ok(json!({ "output": format!("{} écrit ({} octets).", path.display(), content.len()) }))
             }
             Job::Run(command) => run(&command, home),
+            Job::Input(input) => {
+                tauri::async_runtime::block_on(crate::control::perform(&input))?;
+                Ok(json!({ "output": "Fait." }))
+            }
             Job::Open(target) => {
                 let opener = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
                 let mut child = Command::new(opener).arg(&target).spawn().map_err(|e| e.to_string())?;
@@ -216,7 +225,7 @@ fn run(command: &str, home: &Path) -> Result<Value, String> {
 }
 
 #[cfg(target_os = "linux")]
-fn screenshot() -> Result<Vec<u8>, String> {
+pub fn screenshot() -> Result<Vec<u8>, String> {
     // The desktop portal works on GNOME and KDE, Wayland included.
     let portal = tauri::async_runtime::block_on(async {
         let response = ashpd::desktop::screenshot::Screenshot::request().interactive(false).modal(false).send().await?.response()?;
@@ -261,6 +270,6 @@ fn percent_decode(text: &str) -> String {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn screenshot() -> Result<Vec<u8>, String> {
+pub fn screenshot() -> Result<Vec<u8>, String> {
     Err("La capture d'écran n'est pas encore disponible sur ce système.".into())
 }

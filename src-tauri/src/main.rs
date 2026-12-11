@@ -3,6 +3,8 @@
 
 mod actions;
 mod config;
+mod control;
+mod input;
 mod link;
 mod policy;
 
@@ -94,7 +96,7 @@ fn state(window: WebviewWindow, shared: State<Shared>) -> Result<Value, String> 
     let inner = shared.0.lock().unwrap();
     let c = &inner.config;
     Ok(json!({
-        "connected": !c.token.is_empty(), "url": c.url, "name": c.name, "mode": c.mode, "remote": c.remote, "paused": c.paused,
+        "connected": !c.token.is_empty(), "url": c.url, "name": c.name, "mode": c.mode, "remote": c.remote, "paused": c.paused, "control": c.control,
         "status": inner.status, "error": inner.error, "log": inner.log, "hostname": hostname(),
     }))
 }
@@ -155,6 +157,8 @@ async fn connect(window: WebviewWindow, shared: State<'_, Shared>, url: String, 
         c.mode = Mode::Ask;
         c.remote = false;
         c.paused = false;
+        c.control = false;
+        c.restore.clear();
     });
     Ok(())
 }
@@ -179,6 +183,26 @@ fn set(window: WebviewWindow, shared: State<Shared>, mode: Option<Mode>, remote:
         c.remote = remote.unwrap_or(c.remote);
         c.paused = paused.unwrap_or(c.paused);
     });
+    link::announce(&shared);
+    Ok(())
+}
+
+/// Mouse and keyboard on or off. Turning it on makes the system ask for permission.
+#[tauri::command]
+async fn set_control(window: WebviewWindow, shared: State<'_, Shared>, on: bool) -> Result<(), String> {
+    guard(&window)?;
+    if !on {
+        shared.update(|c| c.control = false);
+        control::stop().await;
+        link::announce(&shared);
+        return Ok(());
+    }
+    let restore = control::start(&shared.config().restore).await?;
+    shared.update(|c| {
+        c.control = true;
+        c.restore = restore;
+    });
+    link::announce(&shared);
     Ok(())
 }
 
@@ -187,7 +211,12 @@ async fn disconnect(window: WebviewWindow, shared: State<'_, Shared>) -> Result<
     guard(&window)?;
     let config = shared.config();
     let _ = link::post(&config.url, "/api/nest/leave", Some(&config.token), json!({}), 10);
-    shared.update(|c| c.token.clear());
+    shared.update(|c| {
+        c.token.clear();
+        c.control = false;
+        c.restore.clear();
+    });
+    control::stop().await;
     shared.set_status("off", "");
     // Forget the web session too.
     let _ = window.clear_all_browsing_data();
@@ -232,7 +261,7 @@ fn main() {
 
     tauri::Builder::default()
         .manage(shared)
-        .invoke_handler(tauri::generate_handler![state, check_instance, connect, open_instance, set, disconnect])
+        .invoke_handler(tauri::generate_handler![state, check_instance, connect, open_instance, set, set_control, disconnect])
         .setup(|app| {
             create_window(app.handle())?;
             // Already connected: go straight to the web interface.
