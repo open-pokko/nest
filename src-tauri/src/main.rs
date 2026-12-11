@@ -16,6 +16,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 #[derive(Clone, Serialize)]
@@ -79,6 +80,16 @@ window.addEventListener("keydown", (e) => {
 
 /// Address of the app's own page, as the webview knows it.
 struct Home(Url);
+
+/// The microphone is for the user's own Open-Pokko, nothing else: the page asking must be on the very
+/// same origin (scheme, host and port) as the instance this Nest is connected to.
+fn may_listen(page: &Url, instance: &str) -> bool {
+    let Ok(instance) = Url::parse(instance) else { return false };
+    page.scheme() == instance.scheme()
+        && page.host_str().is_some()
+        && page.host_str() == instance.host_str()
+        && page.port_or_known_default() == instance.port_or_known_default()
+}
 
 fn is_local(url: &Url) -> bool {
     url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")
@@ -247,6 +258,7 @@ async fn disconnect(window: WebviewWindow, shared: State<'_, Shared>) -> Result<
 
 fn create_window(app: &AppHandle) -> tauri::Result<()> {
     let handle = app.clone();
+    let shared = app.state::<Shared>().inner().clone();
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Pokko Nest")
         .inner_size(1200.0, 800.0)
@@ -255,6 +267,14 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
         .initialization_script(BRIDGE)
         // Lets files be dropped on the chat.
         .disable_drag_drop_handler()
+        // Without an answer WebKitGTK refuses the microphone silently, and voice chat never starts.
+        .on_permission_request(move |webview, kind| match kind {
+            PermissionKind::Microphone => match webview.url() {
+                Ok(page) if may_listen(&page, &shared.config().url) => PermissionResponse::Allow,
+                _ => PermissionResponse::Deny,
+            },
+            _ => PermissionResponse::Default,
+        })
         .on_navigation(move |url| {
             if url.host_str() != Some(SETTINGS_HOST) {
                 return true;
@@ -301,4 +321,33 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("Pokko Nest could not start");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn url(s: &str) -> Url {
+        Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn the_instance_may_use_the_microphone() {
+        assert!(may_listen(&url("http://127.0.0.1:4040/#/agent/1"), "http://127.0.0.1:4040"));
+        assert!(may_listen(&url("https://pokko.example.com/"), "https://pokko.example.com"));
+        // Default ports are the same thing written differently.
+        assert!(may_listen(&url("https://pokko.example.com:443/x"), "https://pokko.example.com"));
+    }
+
+    #[test]
+    fn nothing_else_may() {
+        let instance = "https://pokko.example.com";
+        assert!(!may_listen(&url("https://evil.example.com/"), instance));
+        assert!(!may_listen(&url("https://pokko.example.com.evil.net/"), instance));
+        assert!(!may_listen(&url("http://pokko.example.com/"), instance)); // other scheme
+        assert!(!may_listen(&url("https://pokko.example.com:8443/"), instance)); // other port
+        assert!(!may_listen(&url("tauri://localhost/index.html"), instance)); // the app's own page
+        assert!(!may_listen(&url("https://pokko.example.com/"), "")); // no instance set
+        assert!(!may_listen(&url("https://pokko.example.com/"), "not a url"));
+    }
 }
