@@ -59,7 +59,9 @@
   .modes button[data-mode="bypass"][aria-checked="true"] { border-color: #FF5C5C; background: #3A1B1B; }
   .switch { display: flex; align-items: center; gap: 14px; cursor: pointer; text-align: left; }
   .switch input { width: 20px; height: 20px; accent-color: var(--brand); flex: none; }
-  .switch + .switch { margin-top: 14px; }
+  .switch + .switch, #accounts + .switch { margin-top: 14px; }
+  #accounts { margin: 10px 0 0 34px; }
+  #accounts button { margin-bottom: 6px; }
   .full { width: 100%; }
   #log { list-style: none; padding: 0; max-height: 220px; overflow-y: auto; }
   #log li { padding: 7px 0; border-top: 1px solid var(--line); font-size: 13.5px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
@@ -136,6 +138,8 @@
   </section>
 
   <section class="card">
+    <label class="switch"><input type="checkbox" id="web"><span class="grow">Navigateur<span class="small">Une fenêtre à part que tes Poks pilotent sous tes yeux, sans tes comptes ni tes mots de passe.</span></span></label>
+    <div id="accounts"><button type="button" id="browser">Connecter mes comptes</button><span class="small">Ouvre leur navigateur : connecte-toi aux sites que tu veux leur confier, puis ferme la fenêtre. Ils s’en souviendront.</span></div>
     <label class="switch"><input type="checkbox" id="control"><span class="grow">Souris et clavier<span class="small">Tes Poks voient ton écran et le pilotent. Les captures partent chez ton fournisseur d’IA.</span></span></label>
     <label class="switch"><input type="checkbox" id="remote"><span class="grow">Contrôle à distance<span class="small">Taper des commandes depuis le web.</span></span></label>
     <label class="switch"><input type="checkbox" id="paused"><span class="grow">En pause<span class="small">Plus rien ne s’exécute.</span></span></label>
@@ -215,6 +219,8 @@ function render() {
   $("computer").textContent = s.name;
   $("where").textContent = `${s.paused ? "En pause" : s.status === "online" ? "Connecté" : "Reconnexion…"} · ${s.url.replace(/^https?:\/\//, "")}`;
   if (!$("control").disabled) $("control").checked = s.control;
+  $("web").checked = s.web;
+  $("accounts").hidden = !s.web;
   $("remote").checked = s.remote;
   $("paused").checked = s.paused;
   $("home-error").textContent = actionError || s.error;
@@ -283,6 +289,18 @@ $("control").addEventListener("change", async (e) => {
   actionError = "";
   try { await invoke("set_control", { on: box.checked }); } catch (error) { actionError = error; }
   box.disabled = false;
+  refresh();
+});
+$("web").addEventListener("change", async (e) => {
+  actionError = "";
+  try { await invoke("set", { web: e.target.checked }); } catch (error) { actionError = error; }
+  refresh();
+});
+$("browser").addEventListener("click", async () => {
+  $("browser").disabled = true;
+  actionError = "";
+  try { await invoke("open_browser"); } catch (error) { actionError = error; }
+  $("browser").disabled = false;
   refresh();
 });
 $("remote").addEventListener("change", (e) => invoke("set", { remote: e.target.checked }).then(refresh));

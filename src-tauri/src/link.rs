@@ -67,14 +67,27 @@ fn handle(shared: &Shared, job: &Value) -> Value {
     if input && (!config.control || from_user) {
         return json!({ "error": "La souris et le clavier sont désactivés. L'interrupteur est dans Pokko Nest, sur l'ordinateur." });
     }
+    let browser = matches!(parsed, Job::Web(_));
+    // So has the browser.
+    if browser && (!config.web || from_user) {
+        return json!({ "error": "Le navigateur est désactivé. L'interrupteur est dans Pokko Nest, sur l'ordinateur." });
+    }
     let verdict = judge(config.mode, &parsed.action(), &home);
     // The server only wants to know whether it has to ask first.
     if job["check"] == true {
-        return match verdict {
+        let mut answer = match verdict {
             Verdict::Allow => json!({ "verdict": "allow" }),
             Verdict::Ask => json!({ "verdict": "ask" }),
             Verdict::Deny(reason) => json!({ "verdict": "deny", "error": reason }),
         };
+        // So the user sees what they are agreeing to.
+        if let Job::Web(web) = &parsed {
+            if let Some((page, element)) = web.subject() {
+                answer["page"] = page.into();
+                answer["element"] = element.into();
+            }
+        }
+        return answer;
     }
     match verdict {
         Verdict::Deny(reason) if !from_user => return json!({ "error": reason }),
@@ -91,8 +104,11 @@ fn handle(shared: &Shared, job: &Value) -> Value {
     let summary = parsed.summary();
     let screen = matches!(parsed, Job::Screen);
     let shows = input || matches!(parsed, Job::Open(_));
-    let mut result = parsed.execute(&home);
-    shared.log(if from_user { "Toi" } else { &who }, &summary, result.is_ok());
+    let mut result = parsed.execute(&home, &config.url);
+    // The checks made while waiting for you to sign in would fill the log.
+    if !(kind == "web_say" || kind == "web_read" && job["args"]["quiet"] == true) {
+        shared.log(if from_user { "Toi" } else { &who }, &summary, result.is_ok());
+    }
     // With the control on, a Pok gets pictures it can click on, and sees what its action did.
     if config.control && !from_user && result.is_ok() && (screen || shows) {
         if shows {
@@ -113,7 +129,7 @@ fn handle(shared: &Shared, job: &Value) -> Value {
 }
 
 fn describe(config: &Config, hello: bool) -> Value {
-    json!({ "mode": config.mode, "remote": config.remote, "paused": config.paused, "control": config.control && !config.paused, "hello": hello })
+    json!({ "mode": config.mode, "remote": config.remote, "paused": config.paused, "control": config.control && !config.paused, "web": config.web && !config.paused, "hello": hello })
 }
 
 /// Tells the server about a changed setting right away.
