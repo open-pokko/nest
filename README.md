@@ -18,7 +18,7 @@
 
 ---
 
-The desktop app of [Open-Pokko](https://github.com/open-pokko/open-pokko). It is your Poks' interface in one window, and it turns your computer into a nest where they can work: run commands, read and write files, open things.
+The desktop app of [Open-Pokko](https://github.com/open-pokko/open-pokko). It is your Poks' interface in one window, and it turns your computer into a nest where they can work: run commands, read and write files, open things, and, if you allow it, see your screen and use the mouse and keyboard.
 
 No Electron: [Tauri](https://tauri.app), Rust and your system's webview. The program weighs 10 MB (about 110 MB as an AppImage, which carries its libraries with it).
 
@@ -60,11 +60,28 @@ The mode is chosen **on the computer**, and the computer enforces it. Neither th
 
 Except in *Sans limite*, reading keys and passwords (`~/.ssh`, browser profiles, `.env`…) always asks.
 
-Two switches: **Contrôle à distance** lets you type commands from the web interface (off by default), **En pause** stops everything.
+Three switches, all off by default:
+
+- **Souris et clavier**: your Poks see your screen and drive it (see below).
+- **Contrôle à distance**: you type commands from the web interface.
+- **En pause**: nothing runs at all.
 
 <p align="center">
   <img src="docs/settings.png" alt="The settings: modes, remote control, pause and activity log" width="80%">
 </p>
+
+## Mouse and keyboard
+
+Switch on **Souris et clavier** and your system asks you to share a screen and allow remote control. From then on a Pok can take screenshots, click, type and scroll: ask it to look something up and watch it do it.
+
+It goes through the desktop's official remote control portal, so your system shows when it is active and you can stop it from there, or with the switch.
+
+> [!WARNING]
+> **Your screenshots are sent to your AI provider**, with everything visible on them. And a Pok holding the mouse can do whatever you can, including clicking on permission buttons. Close what is private, stay in front of the screen, and turn the switch off when you're done.
+
+Clicking follows the mode like any other change: *Demander* and *Auto* ask before each one, which gets tedious fast, and approving moves the focus to your browser. In practice this is for *Sans limite*, while you watch.
+
+You need a model that reads images. With several monitors, mouse control does not work yet.
 
 ## Be careful
 
@@ -85,8 +102,7 @@ npm run build   # AppImage in src-tauri/target/release/bundle/
 
 ## Not yet
 
-- Moving the mouse and typing on your screen
-- Letting the Pok see your screen (screenshots are only shown to you)
+- Mouse control with several monitors
 - Windows and macOS builds
 
 ## License

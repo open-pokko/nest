@@ -31,6 +31,8 @@ pub enum Action<'a> {
     Write(&'a Path),
     Run(&'a str),
     Open,
+    /// Mouse and keyboard.
+    Input,
 }
 
 const PLAN: &str = "L'ordinateur est en mode Plan : tu peux regarder, pas modifier. Propose ton plan à l'utilisateur.";
@@ -112,6 +114,8 @@ pub fn judge(mode: Mode, action: &Action, home: &Path) -> Verdict {
             }
         }
         Action::Open => Allow,
+        // A click can do anything: there is no safe way to guess.
+        Action::Input => Ask,
     }
 }
 
@@ -179,6 +183,14 @@ mod tests {
         for path in ["/etc/hosts", "/home/sam/.bashrc", "/home/sam/.ssh/authorized_keys", "/home/sam/.config/autostart/x.desktop", "/home/sam/p/.git/hooks/pre-commit"] {
             assert_eq!(judged(Mode::Auto, Action::Write(Path::new(path))), Verdict::Ask, "{path}");
         }
+    }
+
+    #[test]
+    fn mouse_and_keyboard_follow_the_mode() {
+        assert!(matches!(judged(Mode::Plan, Action::Input), Verdict::Deny(_)));
+        assert_eq!(judged(Mode::Ask, Action::Input), Verdict::Ask);
+        assert_eq!(judged(Mode::Auto, Action::Input), Verdict::Ask);
+        assert_eq!(judged(Mode::Bypass, Action::Input), Verdict::Allow);
     }
 
     #[test]

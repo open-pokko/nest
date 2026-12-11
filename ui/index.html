@@ -136,6 +136,7 @@
   </section>
 
   <section class="card">
+    <label class="switch"><input type="checkbox" id="control"><span class="grow">Souris et clavier<span class="small">Tes Poks voient ton écran et le pilotent. Les captures partent chez ton fournisseur d’IA.</span></span></label>
     <label class="switch"><input type="checkbox" id="remote"><span class="grow">Contrôle à distance<span class="small">Taper des commandes depuis le web.</span></span></label>
     <label class="switch"><input type="checkbox" id="paused"><span class="grow">En pause<span class="small">Plus rien ne s’exécute.</span></span></label>
   </section>
@@ -213,6 +214,7 @@ function render() {
   $("status").className = `card row ${s.status}`;
   $("computer").textContent = s.name;
   $("where").textContent = `${s.paused ? "En pause" : s.status === "online" ? "Connecté" : "Reconnexion…"} · ${s.url.replace(/^https?:\/\//, "")}`;
+  if (!$("control").disabled) $("control").checked = s.control;
   $("remote").checked = s.remote;
   $("paused").checked = s.paused;
   $("home-error").textContent = actionError || s.error;
@@ -273,6 +275,14 @@ $("open").addEventListener("click", async () => {
   actionError = "";
   try { await invoke("open_instance"); } catch (error) { actionError = error; }
   $("open").disabled = false;
+  refresh();
+});
+$("control").addEventListener("change", async (e) => {
+  const box = e.target;
+  box.disabled = true; // the system is asking the user
+  actionError = "";
+  try { await invoke("set_control", { on: box.checked }); } catch (error) { actionError = error; }
+  box.disabled = false;
   refresh();
 });
 $("remote").addEventListener("change", (e) => invoke("set", { remote: e.target.checked }).then(refresh));
