@@ -256,6 +256,20 @@ async fn disconnect(window: WebviewWindow, shared: State<'_, Shared>) -> Result<
     Ok(())
 }
 
+fn bring_to_front(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(window) = handle.get_webview_window("main") else { return };
+        let _ = window.unminimize();
+        let _ = window.show();
+        // A window manager may only flash the taskbar for a plain focus request; passing briefly
+        // "always on top" is what gets it raised.
+        let _ = window.set_always_on_top(true);
+        let _ = window.set_focus();
+        let _ = window.set_always_on_top(false);
+    });
+}
+
 fn create_window(app: &AppHandle) -> tauri::Result<()> {
     let handle = app.clone();
     let shared = app.state::<Shared>().inner().clone();
@@ -279,6 +293,11 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
             if url.host_str() != Some(SETTINGS_HOST) {
                 return true;
             }
+            // « Hey Akali » : la page demande à revenir devant. Elle reste où elle est.
+            if url.path() == "/front" {
+                bring_to_front(&handle);
+                return false;
+            }
             let app = handle.clone();
             let _ = handle.run_on_main_thread(move || {
                 if let Some(window) = app.get_webview_window("main") {
@@ -298,6 +317,7 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
 fn main() {
     // Before anything else: it changes the environment the web view will inherit.
     media::use_system_gstreamer();
+    media::allow_raising_the_window();
     let shared = Shared::default();
     shared.0.lock().unwrap().config = Config::load();
     let background = shared.clone();

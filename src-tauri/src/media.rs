@@ -71,6 +71,20 @@ pub fn use_system_gstreamer() {
     }
 }
 
+/// Wayland does not let a window come forward on its own, so "Hey Akali" could not bring Nest up.
+/// Through XWayland it can. `POKKO_NEST_WAYLAND=1` (or any `GDK_BACKEND`) keeps the choice to the user.
+/// Same rule as above: first thing in `main`, while there is a single thread.
+pub fn allow_raising_the_window() {
+    if cfg!(target_os = "linux") && prefers_x11(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty())) {
+        // SAFETY: called at the start of `main`, while the program is still single-threaded.
+        unsafe { std::env::set_var("GDK_BACKEND", "x11") };
+    }
+}
+
+fn prefers_x11(set: impl Fn(&str) -> bool) -> bool {
+    set("WAYLAND_DISPLAY") && set("DISPLAY") && !set("GDK_BACKEND") && !set("POKKO_NEST_WAYLAND")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,6 +93,16 @@ mod tests {
     fn fs(files: &[&str]) -> impl Fn(&Path) -> bool {
         let set: HashSet<PathBuf> = files.iter().map(PathBuf::from).collect();
         move |p| set.contains(p)
+    }
+
+    #[test]
+    fn x11_only_when_wayland_has_it_and_nobody_chose() {
+        let env = |names: &'static [&'static str]| move |n: &str| names.contains(&n);
+        assert!(prefers_x11(env(&["WAYLAND_DISPLAY", "DISPLAY"])));
+        assert!(!prefers_x11(env(&["WAYLAND_DISPLAY"]))); // no XWayland: stay where we are
+        assert!(!prefers_x11(env(&["DISPLAY"])));
+        assert!(!prefers_x11(env(&["WAYLAND_DISPLAY", "DISPLAY", "GDK_BACKEND"])));
+        assert!(!prefers_x11(env(&["WAYLAND_DISPLAY", "DISPLAY", "POKKO_NEST_WAYLAND"])));
     }
 
     #[test]
