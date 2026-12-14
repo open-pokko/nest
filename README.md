@@ -142,6 +142,10 @@ On Windows and macOS, build with `npx tauri build`.
 
 Publishing a GitHub release tagged `v1.2.3` builds every system with that version and attaches the files.
 
+## Contributing
+
+Issues and pull requests are welcome: start with the [guide](https://github.com/open-pokko/.github/blob/main/CONTRIBUTING.md). Found a security problem? [Report it privately](https://github.com/open-pokko/.github/blob/main/SECURITY.md).
+
 ## Not yet
 
 - Mouse control with several monitors
