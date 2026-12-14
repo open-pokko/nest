@@ -104,8 +104,11 @@ impl Job {
                 Ok(json!({ "output": "Fait." }))
             }
             Job::Open(target) => {
-                let opener = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
-                let mut child = Command::new(opener).arg(&target).spawn().map_err(|e| e.to_string())?;
+                let mut opener = Command::new(if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "rundll32" } else { "xdg-open" });
+                if cfg!(windows) {
+                    opener.arg("url.dll,FileProtocolHandler");
+                }
+                let mut child = opener.arg(&target).spawn().map_err(|e| e.to_string())?;
                 std::thread::spawn(move || child.wait());
                 Ok(json!({ "output": format!("Ouvert : {target}") }))
             }
@@ -154,11 +157,17 @@ fn read(path: &Path) -> Result<Value, String> {
 }
 
 fn run(command: &str, home: &Path) -> Result<Value, String> {
-    let mut shell = if cfg!(windows) {
+    #[cfg(windows)]
+    let mut shell = {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut c = Command::new("cmd");
-        c.args(["/C", command]);
+        // `cmd` has its own idea of quotes: hand it the line untouched. 65001 is UTF-8, for accents.
+        c.raw_arg(format!("/D /S /C \"chcp 65001 >nul & {command}\"")).creation_flags(CREATE_NO_WINDOW);
         c
-    } else {
+    };
+    #[cfg(not(windows))]
+    let mut shell = {
         let mut c = Command::new("sh");
         c.args(["-c", command]);
         c
@@ -206,6 +215,8 @@ fn run(command: &str, home: &Path) -> Result<Value, String> {
             unsafe {
                 libc::kill(-(child.id() as i32), libc::SIGKILL);
             }
+            #[cfg(windows)]
+            let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).output();
             let _ = child.kill();
             let _ = child.wait();
             break None;
@@ -280,4 +291,19 @@ fn percent_decode(text: &str) -> String {
 #[cfg(not(target_os = "linux"))]
 pub fn screenshot() -> Result<Vec<u8>, String> {
     Err("La capture d'écran n'est pas encore disponible sur ce système.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_run_with_their_quotes_and_accents() {
+        let home = std::env::temp_dir();
+        let done = run("echo \"é a\"&& echo two", &home).unwrap();
+        let output = done["output"].as_str().unwrap();
+        assert!(output.contains("é a") && output.contains("two"), "{output}");
+        assert_eq!(done["code"], 0);
+        assert_eq!(run("exit 3", &home).unwrap()["code"], 3);
+    }
 }

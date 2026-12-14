@@ -118,7 +118,14 @@ fn state(window: WebviewWindow, shared: State<Shared>) -> Result<Value, String> 
 }
 
 fn hostname() -> String {
-    std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "Mon ordi".into())
+    let name = if cfg!(windows) {
+        std::env::var("COMPUTERNAME").ok()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("scutil").args(["--get", "ComputerName"]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    } else {
+        std::fs::read_to_string("/etc/hostname").ok()
+    };
+    name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "Mon ordi".into())
 }
 
 fn normalize(url: &str) -> Result<String, String> {
@@ -195,6 +202,9 @@ async fn open_instance(window: WebviewWindow, shared: State<'_, Shared>) -> Resu
 #[tauri::command]
 fn set(window: WebviewWindow, shared: State<Shared>, mode: Option<Mode>, remote: Option<bool>, paused: Option<bool>, web: Option<bool>) -> Result<(), String> {
     guard(&window)?;
+    if web == Some(true) && cfg!(windows) {
+        return Err("Le navigateur n'est pas encore disponible sous Windows.".into());
+    }
     if web == Some(true) && web::find().is_none() {
         return Err("Aucun navigateur compatible : installe Chromium, Chrome, Brave ou Edge.".into());
     }

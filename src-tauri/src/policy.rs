@@ -43,17 +43,23 @@ const PLAN: &str = "L'ordinateur est en mode Plan : tu peux regarder, pas modifi
 const SECRETS: &[&str] = &[
     ".ssh", ".gnupg", ".aws", ".kube", ".password-store", "keyrings", ".mozilla", "google-chrome", "chromium",
     ".netrc", ".npmrc", ".git-credentials", "pokko-nest", "id_rsa", "id_ed25519", "shadow",
+    // macOS and Windows.
+    "keychains", "cookies", "firefox", "chrome", "user data", "credentials", "protect", "vault",
 ];
 
 /// Files that run by themselves later: writing there is never harmless.
 const STARTUP: &[&str] = &[
     ".bashrc", ".bash_profile", ".profile", ".zshrc", ".zshenv", ".zprofile", "config.fish", "autostart", "systemd", ".git", "cron.d",
+    // macOS and Windows.
+    "launchagents", "launchdaemons", "startup", "powershell", "windowspowershell",
 ];
 
 fn touches(path: &Path, names: &[&str]) -> bool {
     path.components().any(|c| match c {
         Component::Normal(part) => {
             let part = part.to_string_lossy();
+            // Windows and macOS don't tell `.SSH` from `.ssh`.
+            let part = if cfg!(target_os = "linux") { part } else { part.to_lowercase().into() };
             names.iter().any(|n| part == *n) || part.starts_with(".env")
         }
         _ => false,
@@ -69,6 +75,10 @@ fn harmless(command: &str) -> bool {
     ];
     // No way to chain, redirect or substitute another command.
     if command.chars().any(|c| ";|&<>`$\n\\(){}".contains(c)) {
+        return false;
+    }
+    // `cmd` has two more ways to hide something.
+    if cfg!(windows) && command.contains(['%', '^']) {
         return false;
     }
     let mut words = command.split_whitespace();
@@ -129,11 +139,21 @@ pub fn judge(mode: Mode, action: &Action, home: &Path) -> Verdict {
     }
 }
 
+/// Windows answers `\\?\C:\x`, which most programs don't understand and which never looks inside the home.
+fn plain(path: PathBuf) -> PathBuf {
+    if cfg!(windows) {
+        if let Some(rest) = path.to_str().and_then(|p| p.strip_prefix(r"\\?\")).filter(|r| r.as_bytes().get(1) == Some(&b':')) {
+            return rest.into();
+        }
+    }
+    path
+}
+
 /// Turns what the Pok wrote into a real, absolute path (so that `..` and links cannot hide anything).
 pub fn resolve(path: &str, home: &Path) -> PathBuf {
     let path = path.trim();
     let full = match path.strip_prefix("~") {
-        Some(rest) => home.join(rest.trim_start_matches('/')),
+        Some(rest) => home.join(rest.trim_start_matches(std::path::is_separator)),
         None => home.join(path), // an absolute path replaces `home`
     };
     let mut clean = PathBuf::new();
@@ -145,8 +165,12 @@ pub fn resolve(path: &str, home: &Path) -> PathBuf {
             Component::CurDir => {}
             other => clean.push(other),
         }
+        // `C:` alone means "the current folder of C:", not its root.
+        if matches!(part, Component::Prefix(_)) {
+            continue;
+        }
         if let Ok(real) = clean.canonicalize() {
-            clean = real;
+            clean = plain(real);
         }
     }
     clean
@@ -214,7 +238,30 @@ mod tests {
 
     #[test]
     fn dots_cannot_escape_home() {
-        assert_eq!(resolve("../../etc/hosts-x", Path::new("/home/sam")), PathBuf::from("/etc/hosts-x"));
-        assert_eq!(resolve("~/a/../b", Path::new("/home/sam")), PathBuf::from("/home/sam/b"));
+        // Folders that exist nowhere: macOS has links in `/etc` and `/home`.
+        assert_eq!(resolve("../../nowhere/hosts-x", Path::new("/pokko-home/sam")), PathBuf::from("/nowhere/hosts-x"));
+        assert_eq!(resolve("~/a/../b", Path::new("/pokko-home/sam")), PathBuf::from("/pokko-home/sam/b"));
+    }
+
+    #[test]
+    fn the_real_home_stays_home() {
+        let home = dirs::home_dir().unwrap().canonicalize().map(plain).unwrap();
+        let file = resolve("~/pokko-new-file.txt", &home);
+        assert_eq!(judge(Mode::Auto, &Action::Write(&file), &home), Verdict::Allow, "{}", file.display());
+    }
+
+    #[test]
+    #[cfg(not(target_os = "linux"))]
+    fn capitals_hide_nothing() {
+        assert_eq!(judged(Mode::Auto, Action::Run("cat .SSH/id_rsa")), Verdict::Ask);
+        assert_eq!(judged(Mode::Auto, Action::Read(Path::new("/home/sam/.Ssh/config"))), Verdict::Ask);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn cmd_tricks_ask() {
+        for risky in ["echo %PATH%", "echo a^b"] {
+            assert_eq!(judged(Mode::Auto, Action::Run(risky)), Verdict::Ask, "{risky}");
+        }
     }
 }

@@ -5,7 +5,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-18181c?style=flat-square&labelColor=35353b" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Tauri-2-18181c?style=flat-square&labelColor=35353b" alt="Tauri 2">
-  <img src="https://img.shields.io/badge/Linux-AppImage-18181c?style=flat-square&labelColor=35353b" alt="Linux AppImage">
+  <img src="https://img.shields.io/badge/Linux%20·%20Windows%20·%20macOS-18181c?style=flat-square" alt="Linux, Windows and macOS">
   <img src="https://img.shields.io/badge/status-early-18181c?style=flat-square&labelColor=35353b" alt="Early stage">
 </p>
 
@@ -27,16 +27,31 @@ No Electron: [Tauri](https://tauri.app), Rust and your system's webview. The pro
 </p>
 
 > [!NOTE]
-> Early days. Tested on Arch Linux. The interface is in French.
+> Early days. Tested on Arch Linux; the Windows and macOS apps are built and tested automatically, but nobody has lived with them yet. The interface is in French.
 
 ## Quick start
 
-Download the AppImage from the [latest release](https://github.com/open-pokko/nest/releases/latest), then:
+Download the file for your system from the [latest release](https://github.com/open-pokko/nest/releases/latest):
 
-```bash
-chmod +x Pokko-Nest-x86_64.AppImage
-./Pokko-Nest-x86_64.AppImage
-```
+| System | File |
+|---|---|
+| Linux | `Pokko-Nest-Linux-x86_64.AppImage` (or `arm64`), or the `.deb` |
+| Windows | `Pokko-Nest-Windows-x86_64.exe` (or `arm64`) |
+| macOS, Intel and Apple Silicon | `Pokko-Nest-macOS-universal.dmg` |
+
+On Linux, make it executable: `chmod +x Pokko-Nest-*.AppImage`.
+
+The apps are not signed yet, so your system warns you the first time. On Windows: **More info**, then **Run anyway**. On macOS: try to open it once, then **System Settings → Privacy & Security → Open Anyway**.
+
+### What works where
+
+| | Linux | macOS | Windows |
+|---|:-:|:-:|:-:|
+| The interface, commands and files | ✅ | ✅ | ✅ |
+| The Poks' browser | ✅ | ✅ | not yet |
+| Screenshots, mouse and keyboard | ✅ | not yet | not yet |
+
+### First steps
 
 1. Enter the address of your Open-Pokko, sign in, choose a permission mode.
 2. The interface opens in the same window, already signed in.
@@ -123,12 +138,15 @@ npm run dev
 npm run build   # AppImage in src-tauri/target/release/bundle/
 ```
 
-Publishing a GitHub release tagged `v1.2.3` builds the AppImage with that version and attaches it.
+On Windows and macOS, build with `npx tauri build`.
+
+Publishing a GitHub release tagged `v1.2.3` builds every system with that version and attaches the files.
 
 ## Not yet
 
 - Mouse control with several monitors
-- Windows and macOS builds
+- The browser on Windows, screenshots and mouse on Windows and macOS
+- Signed apps
 
 ## License
 
