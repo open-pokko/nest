@@ -3,10 +3,10 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ff7a59?style=flat-square" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/Tauri-2-ffc05c?style=flat-square" alt="Tauri 2">
-  <img src="https://img.shields.io/badge/Linux-AppImage-8aa4ff?style=flat-square" alt="Linux AppImage">
-  <img src="https://img.shields.io/badge/status-early-5fd6a0?style=flat-square" alt="Early stage">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-18181c?style=flat-square&labelColor=35353b" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/Tauri-2-18181c?style=flat-square&labelColor=35353b" alt="Tauri 2">
+  <img src="https://img.shields.io/badge/Linux-AppImage-18181c?style=flat-square&labelColor=35353b" alt="Linux AppImage">
+  <img src="https://img.shields.io/badge/status-early-18181c?style=flat-square&labelColor=35353b" alt="Early stage">
 </p>
 
 <p align="center">
@@ -41,7 +41,7 @@ chmod +x Pokko-Nest.AppImage
 3. In a Pok's notebook, switch **Ordinateur** on.
 4. Ask: *« Qu'est-ce qu'il y a dans mon dossier Téléchargements ? »*
 
-To come back to the app's settings, use the laptop button at the top right, or press `Ctrl + ,`.
+To change what your Poks may do here, use the laptop button at the bottom left, or press `Ctrl + ,`. The settings open in a small window above the conversation; `Esc` closes it.
 
 ## You set the limits
 
@@ -60,15 +60,16 @@ The mode is chosen **on the computer**, and the computer enforces it. Neither th
 
 Except in *Sans limite*, reading keys and passwords (`~/.ssh`, browser profiles, `.env`…) always asks.
 
-Four switches, all off by default:
+Three switches, all off by default:
 
 - **Navigateur**: your Poks browse the web in a window you can watch (see below).
 - **Souris et clavier**: your Poks see your screen and drive it (see below).
 - **Contrôle à distance**: you type commands from the web interface.
-- **En pause**: nothing runs at all.
+
+And a button, **Mettre en pause**: nothing runs at all until you resume.
 
 <p align="center">
-  <img src="docs/settings.png" alt="The settings: modes, remote control, pause and activity log" width="80%">
+  <img src="docs/settings.png" alt="The settings: modes, what you lend to your Poks, pause and activity log" width="60%">
 </p>
 
 ## Browser
