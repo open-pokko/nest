@@ -156,14 +156,34 @@ fn read(path: &Path) -> Result<Value, String> {
     Ok(json!({ "output": clip(String::from_utf8_lossy(&bytes).into_owned()) }))
 }
 
+/// What a command printed. On Windows, most programs still use the old alphabet of the system (OEM).
+fn decode(bytes: &[u8]) -> String {
+    #[cfg(windows)]
+    if std::str::from_utf8(bytes).is_err_and(|e| e.error_len().is_some()) {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn MultiByteToWideChar(page: u32, flags: u32, from: *const u8, length: i32, to: *mut u16, room: i32) -> i32;
+        }
+        const OEM: u32 = 1;
+        // One byte never gives more than one UTF-16 unit in these alphabets.
+        let mut wide = vec![0u16; bytes.len()];
+        // SAFETY: both buffers are valid for the lengths given (an output is at most a few kilobytes).
+        let written = unsafe { MultiByteToWideChar(OEM, 0, bytes.as_ptr(), bytes.len() as i32, wide.as_mut_ptr(), wide.len() as i32) };
+        if written > 0 {
+            return String::from_utf16_lossy(&wide[..written as usize]);
+        }
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
 fn run(command: &str, home: &Path) -> Result<Value, String> {
     #[cfg(windows)]
     let mut shell = {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut c = Command::new("cmd");
-        // `cmd` has its own idea of quotes: hand it the line untouched. 65001 is UTF-8, for accents.
-        c.raw_arg(format!("/D /S /C \"chcp 65001 >nul & {command}\"")).creation_flags(CREATE_NO_WINDOW);
+        // `cmd` has its own idea of quotes: hand it the line untouched.
+        c.raw_arg(format!("/D /S /C \"{command}\"")).creation_flags(CREATE_NO_WINDOW);
         c
     };
     #[cfg(not(windows))]
@@ -229,7 +249,7 @@ fn run(command: &str, home: &Path) -> Result<Value, String> {
         while let Ok(chunk) = receiver.recv_timeout(Duration::from_millis(200)) {
             all.extend(chunk);
         }
-        String::from_utf8_lossy(&all).into_owned()
+        decode(&all)
     };
     let mut output = drain(out);
     let errors = drain(err);

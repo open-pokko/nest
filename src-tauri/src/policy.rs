@@ -239,8 +239,10 @@ mod tests {
     #[test]
     fn dots_cannot_escape_home() {
         // Folders that exist nowhere: macOS has links in `/etc` and `/home`.
-        assert_eq!(resolve("../../nowhere/hosts-x", Path::new("/pokko-home/sam")), PathBuf::from("/nowhere/hosts-x"));
-        assert_eq!(resolve("~/a/../b", Path::new("/pokko-home/sam")), PathBuf::from("/pokko-home/sam/b"));
+        let root = Path::new(if cfg!(windows) { r"C:\" } else { "/" });
+        let home = root.join("pokko-home").join("sam");
+        assert_eq!(resolve("../../nowhere/hosts-x", &home), root.join("nowhere").join("hosts-x"));
+        assert_eq!(resolve("~/a/../b", &home), home.join("b"));
     }
 
     #[test]
