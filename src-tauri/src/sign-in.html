@@ -1,7 +1,7 @@
 <!doctype html>
 <meta charset="utf-8">
 <meta name="color-scheme" content="dark">
-<title>Connexion — Pokko Nest</title>
+<title>Pokko Nest</title>
 <style>
   body { display: grid; place-items: center; min-height: 100vh; margin: 0; background: #0B0B0D; color: #A1A1AA; font: 15px/1.6 Geist, system-ui, sans-serif; }
   main { max-width: 400px; padding: 24px; text-align: center; }
@@ -25,3 +25,14 @@
   </ol>
   <!--link-->
 </main>
+<script>
+  if (!/^fr/i.test(navigator.language)) {
+    document.documentElement.lang = "en";
+    document.querySelector("h1").textContent = "Your turn to sign in";
+    const [first, second] = document.querySelectorAll("li span");
+    first.textContent = "Sign in to the site. Your Pok doesn’t control this window.";
+    const link = document.querySelector("p a");
+    if (link) link.textContent = "Sign in →";
+    second.innerHTML = "<strong>Close the window</strong> when you’re done: your Pok carries on right away.";
+  }
+</script>

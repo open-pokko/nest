@@ -27,7 +27,7 @@ No Electron: [Tauri](https://tauri.app), Rust and your system's webview. The pro
 </p>
 
 > [!NOTE]
-> Early days. Tested on Arch Linux; the Windows and macOS apps are built and tested automatically, but nobody has lived with them yet. The interface is in French.
+> Early days. Tested on Arch Linux; the Windows and macOS apps are built and tested automatically, but nobody has lived with them yet.
 
 ## Quick start
 
@@ -55,15 +55,15 @@ The apps are not signed yet, so your system warns you the first time. On Windows
 
 1. Enter the address of your Open-Pokko, sign in, choose a permission mode.
 2. The interface opens in the same window, already signed in.
-3. In a Pok's notebook, switch **Ordinateur** on.
-4. Ask: *« Qu'est-ce qu'il y a dans mon dossier Téléchargements ? »*
+3. In a Pok's notebook, switch **Computer** on.
+4. Ask: *“What's in my Downloads folder?”*
 
 To change what your Poks may do here, use the laptop button at the bottom left, or press `Ctrl + ,`. The settings open in a small window above the conversation; `Esc` closes it.
 
 ## You set the limits
 
 <p align="center">
-  <img src="docs/modes.png" alt="Choosing between Plan, Ask, Auto and No limit" width="100%">
+  <img src="docs/modes.png" alt="Choosing between Plan, Ask, Auto and No limits" width="100%">
 </p>
 
 The mode is chosen **on the computer**, and the computer enforces it. Neither the server nor a web page can change it.
@@ -71,16 +71,16 @@ The mode is chosen **on the computer**, and the computer enforces it. Neither th
 | Mode | Looking | Changing things |
 |---|---|---|
 | **Plan** | allowed | refused: the Pok proposes a plan |
-| **Demander** (default) | allowed | asks you every time |
+| **Ask** (default) | allowed | asks you every time |
 | **Auto** | allowed | writes files in your home and runs a few read-only commands alone, asks for the rest |
-| **Sans limite** | allowed | never asks |
+| **No limits** | allowed | never asks |
 
-Except in *Sans limite*, reading keys and passwords (`~/.ssh`, browser profiles, `.env`…) always asks.
+Except in *No limits*, reading keys and passwords (`~/.ssh`, browser profiles, `.env`…) always asks.
 
 Three switches, all off by default:
 
-- **Navigateur**: your Poks browse the web in a window you can watch (see below).
-- **Souris et clavier**: your Poks see your screen and drive it (see below).
+- **Browser**: your Poks browse the web in a window you can watch (see below).
+- **Mouse and keyboard**: your Poks see your screen and drive it (see below).
 - **Contrôle à distance**: you type commands from the web interface.
 
 And a button, **Mettre en pause**: nothing runs at all until you resume.
@@ -91,39 +91,39 @@ And a button, **Mettre en pause**: nothing runs at all until you resume.
 
 ## Browser
 
-Switch on **Navigateur** and ask a Pok to look something up: a browser window opens and you watch it work. It uses the Chrome, Chromium, Brave or Edge you already have.
+Switch on **Browser** and ask a Pok to look something up: a browser window opens and you watch it work. It uses the Chrome, Chromium, Brave or Edge you already have.
 
 The Pok doesn't need to see the screen. It reads the page as text, with every button, link and field numbered, so **any model that can use tools** works, and it never misses a click.
 
-The window has **its own empty profile**: not your accounts, cookies or passwords. Click **Connecter mes comptes** and sign in to the sites you want to trust it with, and it stays signed in. Your Poks can't use it to open your Open-Pokko instance.
+The window has **its own empty profile**: not your accounts, cookies or passwords. Click **Sign in to my accounts** and sign in to the sites you want to trust it with, and it stays signed in. Your Poks can't use it to open your Open-Pokko instance.
 
 A captcha, a password or a code sent to your phone? The Pok pauses and asks you: do it in the window, click **C'est fait**, and it carries on. When it has finished answering, the window closes, unless you asked it to leave the page up.
 
 | Mode | What it can do |
 |---|---|
 | **Plan** | read the page that is already open |
-| **Demander** | asks before opening, clicking or typing |
+| **Ask** | asks before opening, clicking or typing |
 | **Auto** | browses alone, asks before sending, paying, deleting or signing in |
-| **Sans limite** | never asks |
+| **No limits** | never asks |
 
 *Auto* recognises risky buttons by their label and their form. It is a good guard, not a perfect one.
 
 ## Mouse and keyboard
 
-Switch on **Souris et clavier** and your system asks you to share a screen and allow remote control. From then on a Pok can take screenshots, click, type and scroll: ask it to look something up and watch it do it.
+Switch on **Mouse and keyboard** and your system asks you to share a screen and allow remote control. From then on a Pok can take screenshots, click, type and scroll: ask it to look something up and watch it do it.
 
 It goes through the desktop's official remote control portal, so your system shows when it is active and you can stop it from there, or with the switch.
 
 > [!WARNING]
 > **Your screenshots are sent to your AI provider**, with everything visible on them. And a Pok holding the mouse can do whatever you can, including clicking on permission buttons. Close what is private, stay in front of the screen, and turn the switch off when you're done.
 
-Clicking follows the mode like any other change: *Demander* and *Auto* ask before each one, which gets tedious fast, and approving moves the focus to your browser. In practice this is for *Sans limite*, while you watch.
+Clicking follows the mode like any other change: *Ask* and *Auto* ask before each one, which gets tedious fast, and approving moves the focus to your browser. In practice this is for *No limits*, while you watch.
 
 You need a model that reads images. With several monitors, mouse control does not work yet.
 
 ## Be careful
 
-A Pok is an AI: it can be wrong, and a web page or a file it reads can try to trick it. Read what you approve, and keep *Sans limite* for a machine you can afford to break. Anyone who can sign in to your instance can use a connected computer, so use a strong password and HTTPS.
+A Pok is an AI: it can be wrong, and a web page or a file it reads can try to trick it. Read what you approve, and keep *No limits* for a machine you can afford to break. Anyone who can sign in to your instance can use a connected computer, so use a strong password and HTTPS.
 
 Would rather keep your machine out of it? Give your Poks [their own computer](https://github.com/open-pokko/burrow).
 

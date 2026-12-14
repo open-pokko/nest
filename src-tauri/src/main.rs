@@ -125,7 +125,7 @@ fn hostname() -> String {
     } else {
         std::fs::read_to_string("/etc/hostname").ok()
     };
-    name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "Mon ordi".into())
+    name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "Pokko Nest".into())
 }
 
 fn normalize(url: &str) -> Result<String, String> {
@@ -295,7 +295,7 @@ fn show_settings(app: &AppHandle) -> tauri::Result<()> {
     }
     let Some(main) = app.get_webview_window("main") else { return Ok(()) };
     WebviewWindowBuilder::new(app, SETTINGS, WebviewUrl::App("index.html".into()))
-        .title("Cet ordinateur")
+        .title("Pokko Nest")
         .inner_size(600.0, 740.0)
         .min_inner_size(380.0, 480.0)
         .center()

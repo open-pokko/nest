@@ -39,6 +39,7 @@
   button.danger { background: var(--red); border-color: var(--red); color: #1B0707; }
   button.danger:hover { background: #FA8C8C; border-color: #FA8C8C; }
   button.link { border-color: transparent; color: var(--muted); }
+  footer { display: flex; flex-wrap: wrap; gap: 4px 12px; }
   button.link:hover { color: var(--text); background: none; }
 
   label.field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; text-align: left; width: 100%; }
@@ -159,6 +160,7 @@
     <h1>Bienvenue au nid</h1>
     <p class="muted">Ici, tes Poks sortent du navigateur : ils peuvent travailler sur ton ordinateur, avec les limites que tu choisis.</p>
     <button class="main" data-go="address">C’est parti</button>
+    <button class="link" data-lang></button>
   </section>
 
   <section class="step" data-step="address">
@@ -237,7 +239,7 @@
       <h2>Ce qui s’est passé</h2>
       <ul class="card" id="log"></ul>
     </aside>
-    <footer><button class="link" id="leave">Déconnecter cet ordinateur</button></footer>
+    <footer><button class="link" data-lang></button><button class="link" id="leave">Déconnecter cet ordinateur</button></footer>
   </div>
 </main>
 
@@ -249,15 +251,17 @@
   </form>
 </dialog>
 
+<script src="en.js"></script>
 <script>
+translatePage();
 const { invoke } = window.__TAURI__.core;
 const $ = (id) => document.getElementById(id);
 const STEPS = ["hello", "address", "login", "trust", "ready"];
 const MODES = [
-  ["plan", "Plan", "Ils regardent et proposent, sans rien changer."],
-  ["ask", "Demander", "Ils te demandent avant chaque action."],
-  ["auto", "Auto", "Ils avancent seuls et demandent si c’est risqué."],
-  ["bypass", "Sans limite", "Ils font tout sans rien demander."],
+  ["plan", "Plan", t("Ils regardent et proposent, sans rien changer.")],
+  ["ask", t("Demander"), t("Ils te demandent avant chaque action.")],
+  ["auto", "Auto", t("Ils avancent seuls et demandent si c’est risqué.")],
+  ["bypass", t("Sans limite"), t("Ils font tout sans rien demander.")],
 ];
 let current = null, step = null, actionError = "", shownLog = "";
 
@@ -297,7 +301,7 @@ for (const box of document.querySelectorAll("[data-modes]")) {
 }
 
 async function choose(mode) {
-  if (mode === "bypass" && current.mode !== "bypass" && !(await confirm("Passer en Sans limite ?", "Un Pok pourra tout faire sur cet ordinateur sans te demander, même tout effacer.", "Tout autoriser"))) return;
+  if (mode === "bypass" && current.mode !== "bypass" && !(await confirm(t("Passer en Sans limite ?"), t("Un Pok pourra tout faire sur cet ordinateur sans te demander, même tout effacer."), t("Tout autoriser")))) return;
   await change({ mode });
 }
 
@@ -329,14 +333,14 @@ function render() {
   }
   $("status").className = `machine ${s.paused ? "paused" : s.status}`;
   $("computer").textContent = s.name;
-  $("where").textContent = `${s.paused ? "En pause, plus rien ne s’exécute" : s.status === "online" ? "Connecté" : "Reconnexion…"} · ${s.url.replace(/^https?:\/\//, "")}`;
+  $("where").textContent = `${s.paused ? t("En pause, plus rien ne s’exécute") : s.status === "online" ? t("Connecté") : t("Reconnexion…")} · ${s.url.replace(/^https?:\/\//, "")}`;
   if (!$("control").disabled) $("control").checked = s.control;
   $("web").checked = s.web;
   $("accounts").hidden = !s.web;
   $("remote").checked = s.remote;
   $("pause").querySelector("use").setAttribute("href", s.paused ? "#i-play" : "#i-pause");
-  $("pause").querySelector("span").textContent = s.paused ? "Reprendre" : "Mettre en pause";
-  $("home-error").textContent = actionError || s.error;
+  $("pause").querySelector("span").textContent = s.paused ? t("Reprendre") : t("Mettre en pause");
+  $("home-error").textContent = t(actionError || s.error);
   // Only when it changed, so that a selection or a scroll survives the refresh.
   if (shownLog === (shownLog = JSON.stringify(s.log))) return;
   $("log").replaceChildren(...(s.log.length ? s.log.map(entry) : [nothing()]));
@@ -345,10 +349,10 @@ function render() {
 function entry({ at, who, what, ok }) {
   const li = document.createElement("li"), text = document.createElement("p"), name = document.createElement("strong"), time = document.createElement("time");
   li.className = ok ? "" : "fail";
-  name.textContent = who;
+  name.textContent = t(who);
   text.className = "grow";
-  text.append(name, ` ${what}`);
-  time.textContent = new Date(at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  text.append(name, ` ${t(what)}`);
+  time.textContent = new Date(at).toLocaleTimeString(LANG === "fr" ? "fr-FR" : "en-GB", { hour: "2-digit", minute: "2-digit" });
   li.append(text, time);
   return li;
 }
@@ -356,7 +360,7 @@ function entry({ at, who, what, ok }) {
 function nothing() {
   const li = document.createElement("li");
   li.className = "none";
-  li.append(icon("clock"), "Rien pour l’instant. Chaque action de tes Poks s’affichera ici.");
+  li.append(icon("clock"), t("Rien pour l’instant. Chaque action de tes Poks s’affichera ici."));
   return li;
 }
 
@@ -370,7 +374,7 @@ async function refresh() {
     if (!$("url").value) $("url").value = current.url;
     $("name").placeholder = current.hostname;
     step = current.url ? "address" : "hello";
-    $("address-form").querySelector(".error").textContent = current.error;
+    $("address-form").querySelector(".error").textContent = t(current.error);
   }
   render();
 }
@@ -379,7 +383,7 @@ async function refresh() {
 async function attempt(button, errorBox, action) {
   button.disabled = true;
   errorBox.textContent = "";
-  try { await action(); } catch (error) { errorBox.textContent = error; }
+  try { await action(); } catch (error) { errorBox.textContent = t(error); }
   button.disabled = false;
 }
 
@@ -430,7 +434,7 @@ $("browser").addEventListener("click", async () => {
 $("remote").addEventListener("change", (e) => change({ remote: e.target.checked }));
 $("pause").addEventListener("click", () => change({ paused: !current.paused }));
 $("leave").addEventListener("click", async () => {
-  if (!(await confirm("Déconnecter cet ordinateur ?", "Tes Poks ne pourront plus y travailler. Il faudra te reconnecter pour revenir.", "Déconnecter"))) return;
+  if (!(await confirm(t("Déconnecter cet ordinateur ?"), t("Tes Poks ne pourront plus y travailler. Il faudra te reconnecter pour revenir."), t("Déconnecter")))) return;
   await invoke("disconnect");
   if (current.dialog) return;
   step = "hello";
@@ -439,6 +443,14 @@ $("leave").addEventListener("click", async () => {
 addEventListener("keydown", (event) => {
   if (event.key === "Escape" && current?.dialog && !$("confirm").open) invoke("close_settings");
 });
+for (const button of document.querySelectorAll("[data-lang]")) {
+  button.textContent = LANG === "fr" ? "English" : "Français";
+  button.lang = LANG === "fr" ? "en" : "fr";
+  button.addEventListener("click", () => {
+    localStorage.setItem("lang", button.lang);
+    location.reload();
+  });
+}
 refresh();
 setInterval(refresh, 1000);
 </script>

@@ -1,0 +1,140 @@
+// French or English: the one chosen here, else the system's. The French text is the key.
+// `{0}` stands for a name or a number, so the sentences written by the app (src-tauri) are covered too.
+const EN = {
+  // Welcome
+  "Bienvenue au nid": "Welcome to the nest",
+  "Ici, tes Poks sortent du navigateur : ils peuvent travailler sur ton ordinateur, avec les limites que tu choisis.": "Here your Poks leave the browser: they can work on your computer, within the limits you choose.",
+  "C’est parti": "Let’s go",
+  "Où vit ta bande ?": "Where does your crew live?",
+  "L’adresse de ton instance Open-Pokko, celle que tu ouvres dans ton navigateur.": "The address of your Open-Pokko, the one you open in your browser.",
+  "Adresse": "Address",
+  "Continuer": "Continue",
+  "Retour": "Back",
+  "C’est bien toi ?": "Is it really you?",
+  "Les mêmes identifiants que sur le web, pour": "The same details as on the web, for",
+  "E-mail": "Email",
+  "Mot de passe": "Password",
+  "Nom de cet ordinateur": "Name of this computer",
+  "Me connecter": "Sign in",
+  "Jusqu’où peuvent-ils aller ?": "How far can they go?",
+  "Tu pourras changer d’avis à tout moment.": "You can change your mind at any time.",
+  "Le nid est prêt": "The nest is ready",
+  "Active l’ordinateur": "Turn the computer on",
+  "Dans le carnet de chaque Pok qui doit y travailler.": "In the notebook of each Pok that should work on it.",
+  "Reviens quand tu veux": "Come back any time",
+  "Avec l’icône d’ordinateur en bas à gauche, ou": "With the laptop icon at the bottom left, or",
+  "Rejoindre la bande": "Join the crew",
+
+  // Settings
+  "Retourner à Open-Pokko": "Back to Open-Pokko",
+  "Ce que tes Poks peuvent faire ici": "What your Poks may do here",
+  "Ce que tu leur prêtes": "What you lend them",
+  "Navigateur": "Browser",
+  "Une fenêtre à part que tes Poks pilotent sous tes yeux, sans tes comptes ni tes mots de passe.": "A separate window your Poks drive while you watch, without your accounts or passwords.",
+  "Connecter mes comptes": "Sign in to my accounts",
+  "Ouvre leur navigateur : connecte-toi aux sites que tu veux leur confier, puis ferme la fenêtre. Ils s’en souviendront.": "Opens their browser: sign in to the sites you want to trust them with, then close the window. They will remember.",
+  "Souris et clavier": "Mouse and keyboard",
+  "Tes Poks voient ton écran et le pilotent. Les captures partent chez ton fournisseur d’IA.": "Your Poks see your screen and control it. Screenshots go to your AI provider.",
+  "Contrôle à distance": "Remote control",
+  "Taper des commandes depuis le web.": "Type commands from the web.",
+  "Activité": "Activity",
+  "Ce qui s’est passé": "What happened",
+  "Déconnecter cet ordinateur": "Disconnect this computer",
+  "Annuler": "Cancel",
+  "Demander": "Ask",
+  "Sans limite": "No limits",
+  "Ils regardent et proposent, sans rien changer.": "They look and suggest, without changing anything.",
+  "Ils te demandent avant chaque action.": "They ask you before every action.",
+  "Ils avancent seuls et demandent si c’est risqué.": "They work alone and ask when it’s risky.",
+  "Ils font tout sans rien demander.": "They do everything without asking.",
+  "Passer en Sans limite ?": "Switch to No limits?",
+  "Un Pok pourra tout faire sur cet ordinateur sans te demander, même tout effacer.": "A Pok will be able to do anything on this computer without asking, even erase everything.",
+  "Tout autoriser": "Allow everything",
+  "En pause, plus rien ne s’exécute": "Paused, nothing runs",
+  "Connecté": "Connected",
+  "Reconnexion…": "Reconnecting…",
+  "Reprendre": "Resume",
+  "Mettre en pause": "Pause",
+  "Rien pour l’instant. Chaque action de tes Poks s’affichera ici.": "Nothing yet. Everything your Poks do will show up here.",
+  "Déconnecter cet ordinateur ?": "Disconnect this computer?",
+  "Tes Poks ne pourront plus y travailler. Il faudra te reconnecter pour revenir.": "Your Poks will no longer be able to work on it. You will have to sign in again to come back.",
+  "Déconnecter": "Disconnect",
+
+  // Errors
+  "Refusé.": "Refused.",
+  "Réglages non enregistrés : {0}": "Settings not saved: {0}",
+  "Cette adresse n'est pas valide.": "This address isn’t valid.",
+  "Adresse invalide.": "Invalid address.",
+  "Utilise une adresse en https:// : en http, ton mot de passe circulerait en clair.": "Use an https:// address: over http, your password would travel in the clear.",
+  "Personne ne répond à cette adresse ({0}).": "No one answers at this address ({0}).",
+  "Cette adresse répond, mais ce n'est pas Open-Pokko.": "This address answers, but it isn’t Open-Pokko.",
+  "Serveur injoignable ({0}).": "Server unreachable ({0}).",
+  "Le serveur a répondu {0}. Est-il à jour ?": "The server answered {0}. Is it up to date?",
+  "Réponse inattendue du serveur. Est-il à jour ?": "Unexpected answer from the server. Is it up to date?",
+  "E-mail ou mot de passe incorrect.": "Wrong email or password.",
+  "Trop d'essais, attends une minute.": "Too many attempts, wait a minute.",
+  "Cet ordinateur a été retiré. Reconnecte-le.": "This computer was removed. Connect it again.",
+  "Le navigateur n'est pas encore disponible sous Windows.": "The browser isn’t available on Windows yet.",
+  "Le navigateur n'est pas encore disponible sur ce système.": "The browser isn’t available on this system yet.",
+  "Aucun navigateur compatible : installe Chromium, Chrome, Brave ou Edge.": "No compatible browser: install Chromium, Chrome, Brave or Edge.",
+  "Active d'abord le navigateur.": "Turn the browser on first.",
+  "Le navigateur ne démarre pas : {0}": "The browser won’t start: {0}",
+  "La fenêtre de connexion est ouverte : ferme-la pour que je continue.": "The sign-in window is open: close it so I can carry on.",
+  "Le système n'a pas donné la main : {0}": "The system didn’t give control: {0}",
+  "Choisis un écran à partager.": "Choose a screen to share.",
+  "Le système n'a pas donné la taille de l'écran.": "The system didn’t give the size of the screen.",
+  "La souris et le clavier ne sont pas encore disponibles sur ce système.": "Mouse and keyboard aren’t available on this system yet.",
+
+  // Activity
+  "Toi": "You",
+  "Un Pok": "A Pok",
+  "Capture d'écran": "Screenshot",
+  "Parcourir {0}": "Browse {0}",
+  "Lire {0}": "Read {0}",
+  "Écrire {0}": "Write {0}",
+  "Ouvrir {0}": "Open {0}",
+  "Clic en {0}, {1}": "Click at {0}, {1}",
+  "Saisie de {0} caractères": "Typed {0} characters",
+  "Raccourci clavier": "Keyboard shortcut",
+  "Défilement vers le haut": "Scrolled up",
+  "Défilement vers le bas": "Scrolled down",
+  "Navigateur : ouvrir {0}": "Browser: open {0}",
+  "Navigateur : lire la page": "Browser: read the page",
+  "Navigateur : cliquer sur l'élément {0}": "Browser: click item {0}",
+  "Navigateur : cliquer sur « {0} »": "Browser: click “{0}”",
+  "Navigateur : écrire dans l'élément {0}": "Browser: type in item {0}",
+  "Navigateur : écrire dans « {0} »": "Browser: type in “{0}”",
+  "Navigateur : page précédente": "Browser: previous page",
+  "Navigateur : te demande un coup de main": "Browser: asks you for a hand",
+  "Navigateur : fermé": "Browser: closed",
+  "Navigateur : fenêtre de connexion": "Browser: sign-in window",
+  "Navigateur : {0}": "Browser: {0}",
+};
+
+const LANG = localStorage.getItem("lang") ?? (/^fr\b/i.test(navigator.language) ? "fr" : "en");
+document.documentElement.lang = LANG;
+
+// Sentences with a hole, the most precise first.
+const PATTERNS = Object.keys(EN).filter((key) => key.includes("{0}")).sort((a, b) => b.length - a.length)
+  .map((key) => [new RegExp(`^${key.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{\d\}/g, "([\\s\\S]+?)")}$`), EN[key]]);
+
+function t(text) {
+  if (LANG === "fr" || typeof text !== "string") return text;
+  if (Object.hasOwn(EN, text)) return EN[text];
+  for (const [pattern, to] of PATTERNS) {
+    const found = text.match(pattern);
+    if (found) return to.replace(/\{(\d)\}/g, (_, n) => found[Number(n) + 1]);
+  }
+  return text;
+}
+
+// The page itself is written in French.
+function translatePage() {
+  if (LANG === "fr") return;
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const node = walk.currentNode, text = node.data.trim();
+    if (Object.hasOwn(EN, text)) node.data = node.data.replace(text, () => EN[text]);
+  }
+  for (const element of document.querySelectorAll("[aria-label]")) element.setAttribute("aria-label", t(element.getAttribute("aria-label")));
+}

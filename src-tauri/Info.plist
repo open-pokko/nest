@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Pour parler à tes Poks.</string>
+  <string>To talk to your Poks. Pour parler à tes Poks.</string>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>Pour joindre ton Open-Pokko s'il est sur ton réseau.</string>
+  <string>To reach your Open-Pokko if it is on your network. Pour joindre ton Open-Pokko s'il est sur ton réseau.</string>
   <!-- An Open-Pokko at home is often plain http. The app itself refuses http for public addresses. -->
   <key>NSAppTransportSecurity</key>
   <dict>
