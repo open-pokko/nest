@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::webview::{PermissionKind, PermissionResponse};
-use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 #[derive(Clone, Serialize)]
 pub struct Entry {
@@ -66,9 +66,11 @@ impl Shared {
     }
 }
 
-/// One window shows both the app's own pages and the web interface of the instance.
+/// The main window shows the welcome screens, then the web interface of the instance. The settings open
+/// in a small window above it.
 /// The web page cannot call the app; it can only ask to show the settings, by going to this address.
 const SETTINGS_HOST: &str = "nest.pokko.invalid";
+const SETTINGS: &str = "settings";
 
 /// Runs in every page: tells the web interface it is inside Nest, and adds Ctrl+, for the settings.
 const BRIDGE: &str = r#"
@@ -110,6 +112,7 @@ fn state(window: WebviewWindow, shared: State<Shared>) -> Result<Value, String> 
     let c = &inner.config;
     Ok(json!({
         "connected": !c.token.is_empty(), "url": c.url, "name": c.name, "mode": c.mode, "remote": c.remote, "paused": c.paused, "control": c.control, "web": c.web,
+        "dialog": window.label() == SETTINGS,
         "status": inner.status, "error": inner.error, "log": inner.log, "hostname": hostname(),
     }))
 }
@@ -253,6 +256,43 @@ async fn disconnect(window: WebviewWindow, shared: State<'_, Shared>) -> Result<
     shared.set_status("off", "");
     // Forget the web session too.
     let _ = window.clear_all_browsing_data();
+    leave_settings(window.app_handle(), &shared);
+    Ok(())
+}
+
+/// Closes the settings window. Once disconnected, the main window goes back to the welcome screens.
+fn leave_settings(app: &AppHandle, shared: &Shared) {
+    let Some(settings) = app.get_webview_window(SETTINGS) else { return };
+    if shared.config().token.is_empty() {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.navigate(app.state::<Home>().0.clone());
+        }
+    }
+    let _ = settings.close();
+}
+
+#[tauri::command]
+async fn close_settings(window: WebviewWindow, shared: State<'_, Shared>) -> Result<(), String> {
+    guard(&window)?;
+    leave_settings(window.app_handle(), &shared);
+    Ok(())
+}
+
+/// The settings, in a window above the interface: the conversation stays where it is.
+fn show_settings(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window(SETTINGS) {
+        return window.set_focus();
+    }
+    let Some(main) = app.get_webview_window("main") else { return Ok(()) };
+    WebviewWindowBuilder::new(app, SETTINGS, WebviewUrl::App("index.html".into()))
+        .title("Cet ordinateur")
+        .inner_size(600.0, 740.0)
+        .min_inner_size(380.0, 480.0)
+        .center()
+        .parent(&main)?
+        // Only our own page belongs here.
+        .on_navigation(is_local)
+        .build()?;
     Ok(())
 }
 
@@ -300,13 +340,17 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
             }
             let app = handle.clone();
             let _ = handle.run_on_main_thread(move || {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.navigate(app.state::<Home>().0.clone());
-                }
+                let _ = show_settings(&app);
             });
             false
         })
         .build()?;
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if let (WindowEvent::CloseRequested { .. }, Some(settings)) = (event, handle.get_webview_window(SETTINGS)) {
+            let _ = settings.close();
+        }
+    });
     // The address of our page is only known once the window exists.
     let fallback = if cfg!(windows) { "http://tauri.localhost/index.html" } else { "tauri://localhost/index.html" };
     let home = window.url().ok().filter(is_local).unwrap_or_else(|| Url::parse(fallback).unwrap());
@@ -325,7 +369,7 @@ fn main() {
 
     tauri::Builder::default()
         .manage(shared)
-        .invoke_handler(tauri::generate_handler![state, check_instance, connect, open_instance, set, set_control, open_browser, disconnect])
+        .invoke_handler(tauri::generate_handler![state, check_instance, connect, open_instance, set, set_control, open_browser, disconnect, close_settings])
         .setup(|app| {
             create_window(app.handle())?;
             // Already connected: go straight to the web interface.

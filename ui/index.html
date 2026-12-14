@@ -3,80 +3,160 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="dark">
 <title>Pokko Nest</title>
 <style>
-  @font-face { font-family: Fredoka; src: url("fredoka.woff2") format("woff2"); font-weight: 400 700; }
-  :root { --bg:#17110F; --surface:#221A17; --line:#3A2D27; --text:#F8ECE2; --muted:#BEA99A; --brand:#FF7A59; --ink:#2B1D16; --mint:#5FD6A0; --amber:#FFC05C; --red:#FF8C8C; }
+  /* Same look as Open-Pokko (web/app/globals.css): almost monochrome, only the Pok brings colour. */
+  @font-face { font-family: Geist; src: url("geist.woff2") format("woff2"); font-weight: 100 900; }
+  :root {
+    color-scheme: dark;
+    --bg: #0B0B0D; --sidebar: #111114; --surface: #18181C; --hover: #222227; --line: #222226; --line-2: #35353B;
+    --text: #F4F4F5; --muted: #A1A1AA; --faint: #85858F;
+    --green: #34D399; --amber: #F59E0B; --red: #F87171; --pok: #FF6B4A;
+    --ease: cubic-bezier(.23, 1, .32, 1);
+  }
   * { box-sizing: border-box; margin: 0; }
   html, body { height: 100%; }
-  body { background: var(--bg) radial-gradient(#2A201C 3px, transparent 3.5px) 0 0 / 44px 44px; color: var(--text); font: 16px/1.45 Fredoka, system-ui, sans-serif; overflow-y: auto; -webkit-user-select: none; user-select: none; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.5 Geist, system-ui, sans-serif; -webkit-font-smoothing: antialiased; -webkit-user-select: none; user-select: none; }
   [hidden] { display: none !important; }
-  h1 { font-size: 34px; line-height: 1.15; text-align: center; }
-  h2 { font-size: 15px; color: var(--muted); margin-bottom: 8px; font-weight: 600; }
-  p { text-wrap: balance; }
-  label.field { display: flex; flex-direction: column; gap: 6px; font-weight: 500; text-align: left; }
-  input:not([type="checkbox"]) { font: inherit; color: var(--text); background: var(--surface); border: 3px solid var(--line); border-radius: 999px; padding: 12px 20px; outline: none; width: 100%; user-select: text; -webkit-user-select: text; }
-  input:focus { border-color: var(--brand); }
-  button { font: inherit; font-weight: 600; cursor: pointer; border-radius: 999px; border: 2px solid var(--line); background: var(--surface); color: var(--text); padding: 10px 18px; }
-  button:disabled { opacity: .6; cursor: wait; }
-  .main { background: var(--brand); border-color: var(--brand); color: var(--ink); box-shadow: 0 5px 0 #A8503A; padding: 14px 40px; font-size: 18px; }
-  .main:active { transform: translateY(3px); box-shadow: 0 2px 0 #A8503A; }
-  .link { background: none; border: 0; color: var(--muted); font-weight: 400; }
-  .link:hover { color: var(--text); }
-  .muted { color: var(--muted); }
-  .center { text-align: center; }
-  .error { color: var(--red); font-size: 14px; text-align: center; min-height: 20px; }
-  .card { background: var(--surface); border: 2px solid var(--line); border-radius: 24px; padding: 16px 18px; }
+  h1 { font-size: 26px; line-height: 1.2; font-weight: 600; letter-spacing: -.025em; text-wrap: balance; }
+  h2 { font-size: 13px; font-weight: 500; color: var(--faint); margin: 0 0 10px 2px; }
+  strong { font-weight: 500; color: var(--text); }
+  svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+  .muted { color: var(--muted); text-wrap: pretty; }
+  .small { display: block; font-size: 13px; line-height: 1.45; color: var(--muted); font-weight: 400; text-wrap: pretty; }
+  .grow { flex: 1; min-width: 0; }
+  .error { color: var(--red); font-size: 13px; }
+  .error:empty { display: none; }
+
+  button { font: inherit; font-weight: 500; color: var(--text); display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 16px; border: 1px solid var(--line-2); border-radius: 99px; background: none; cursor: pointer; white-space: nowrap; transition: background .12s, border-color .12s, opacity .12s, transform .12s; }
+  button:hover { background: var(--hover); }
+  button:active { transform: scale(.98); }
+  button:disabled { opacity: .5; cursor: wait; }
+  :focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+  button.main { background: var(--text); border-color: var(--text); color: #09090B; }
+  button.main:hover { background: #DDDDE0; border-color: #DDDDE0; }
+  button.danger { background: var(--red); border-color: var(--red); color: #1B0707; }
+  button.danger:hover { background: #FA8C8C; border-color: #FA8C8C; }
+  button.link { border-color: transparent; color: var(--muted); }
+  button.link:hover { color: var(--text); background: none; }
+
+  label.field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; text-align: left; width: 100%; }
+  label.field input { font: inherit; font-size: 15px; font-weight: 400; color: var(--text); height: 44px; background: var(--surface); border: 1px solid #2C2C32; border-radius: 14px; padding: 0 14px; width: 100%; outline: none; -webkit-user-select: text; user-select: text; transition: border-color .12s, box-shadow .12s; }
+  label.field input::placeholder { color: var(--faint); }
+  label.field input:focus { border-color: var(--muted); box-shadow: 0 0 0 3px rgb(161 161 170 / .18); }
 
   /* Welcome screens: one question at a time. */
-  #welcome { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 32px 24px 150px; position: relative; z-index: 1; }
-  .step { display: flex; flex-direction: column; align-items: center; gap: 18px; width: 100%; max-width: 440px; text-align: center; animation: rise 420ms cubic-bezier(.2,.8,.2,1) both; }
+  #welcome { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 72px 24px 48px; }
+  .progress { position: fixed; top: 28px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
+  .progress i { width: 28px; height: 3px; border-radius: 9px; background: var(--line-2); transition: background .25s; }
+  .progress i.on { background: var(--text); }
+  .step { display: flex; flex-direction: column; align-items: center; width: 100%; max-width: 360px; text-align: center; animation: rise .3s var(--ease) both; }
   .step.wide { max-width: 560px; }
-  .step form { display: flex; flex-direction: column; align-items: center; gap: 14px; width: 100%; }
-  .step form label { width: 100%; }
-  .dots { display: flex; gap: 8px; margin-bottom: 26px; height: 10px; }
-  .dots i { width: 10px; height: 10px; border-radius: 99px; background: var(--line); transition: width .25s, background .25s; }
-  .dots i.on { width: 30px; background: var(--brand); }
-  .hill { position: fixed; left: 0; right: 0; bottom: 0; width: 100%; height: 130px; }
-  .pip { animation: bob 3.2s ease-in-out infinite; }
-  .egg { transform-origin: 50% 90%; animation: wiggle 2.6s ease-in-out infinite; }
-  @keyframes rise { from { opacity: 0; transform: translateY(16px); } }
-  @keyframes bob { 50% { transform: translateY(-8px); } }
-  @keyframes wiggle { 0%, 70%, 100% { transform: rotate(0); } 76% { transform: rotate(-9deg); } 82% { transform: rotate(8deg); } 88% { transform: rotate(-4deg); } }
-  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  .step h1 + .muted { margin-top: 10px; font-size: 15px; }
+  .step form { display: flex; flex-direction: column; gap: 14px; width: 100%; margin-top: 28px; }
+  .step .main { height: 44px; width: 100%; max-width: 360px; font-size: 15px; }
+  .step > .main { margin-top: 28px; }
+  .step > .link { margin-top: 8px; }
+  .step .modes { margin-top: 28px; }
+  .step form .main { margin-top: 6px; }
+  .pok { width: 96px; height: 96px; margin-bottom: 24px; }
+  .pok .face { animation: look 7s ease-in-out infinite; }
+  .pok .eyes { transform-origin: 50px 50px; animation: blink 4.6s infinite; }
+  .hint { display: flex; flex-direction: column; width: 100%; margin-top: 28px; text-align: left; }
+  kbd { font: inherit; font-size: 12px; font-weight: 500; color: var(--muted); padding: 2px 7px; border: 1px solid var(--line-2); border-radius: 7px; white-space: nowrap; }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.1); } }
+  @keyframes look { 0%, 40%, 100% { transform: none; } 48%, 62% { transform: translate(4px, 1px); } 70%, 84% { transform: translate(-4px, 0); } }
 
   /* Settings, once connected. */
-  #home { display: flex; flex-direction: column; gap: 18px; max-width: 520px; margin: 0 auto; padding: 28px 24px; }
-  .row { display: flex; align-items: center; gap: 14px; }
-  .grow { flex: 1; min-width: 0; }
-  .small { display: block; font-size: 13.5px; color: var(--muted); font-weight: 400; }
-  .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--muted); flex: none; }
-  .online .dot { background: var(--mint); }
-  .offline .dot { background: var(--amber); }
+  #home { min-height: 100%; display: flex; flex-direction: column; }
+  header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 16px 0 20px; background: var(--bg); border-bottom: 1px solid var(--line); }
+  .wordmark { font-size: 17px; font-weight: 600; letter-spacing: -.03em; }
+  .wordmark span { color: var(--faint); }
+  .dialog header { display: none; }
+  .dialog .page { padding: 24px 24px 28px; }
+  .page { width: 100%; max-width: 1040px; margin: 0 auto; padding: 32px 24px 40px; display: grid; gap: 32px; }
+  .page > div { display: flex; flex-direction: column; gap: 32px; min-width: 0; }
+  @media (min-width: 900px) { .page { grid-template-columns: minmax(0, 1fr) 320px; gap: 40px; } .page aside { position: sticky; top: 88px; align-self: start; } #log { max-height: calc(100vh - 170px); } }
+  #leave { margin-left: -16px; }
+  .machine { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
+  .machine > .grow { flex-basis: 190px; }
+  .machine h1 { font-size: 22px; overflow-wrap: anywhere; }
+  .badge { position: relative; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 15px; background: var(--surface); flex: none; }
+  .badge svg.i { width: 22px; height: 22px; }
+  .dot { position: absolute; right: -3px; bottom: -3px; width: 14px; height: 14px; border-radius: 50%; border: 3px solid var(--bg); background: var(--faint); }
+  .online .dot { background: var(--green); }
+  .offline .dot, .paused .dot { background: var(--amber); }
+  .paused #where { color: var(--amber); }
+
+  .card { border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
+  .item { display: flex; align-items: flex-start; gap: 14px; padding: 14px 16px; }
+  .item + .item { border-top: 1px solid var(--line); }
+  .item svg.i { color: var(--muted); margin-top: 2px; }
+  .item b { font-weight: 500; display: block; }
+  label.item { cursor: pointer; transition: background .12s; }
+  label.item:hover { background: var(--sidebar); }
+  #accounts { border-top: 0; padding: 0 16px 16px 48px; flex-direction: column; gap: 8px; }
+  #accounts button { height: 32px; font-size: 13px; padding: 0 14px; }
+  input[role="switch"] { appearance: none; -webkit-appearance: none; flex: none; width: 36px; height: 22px; margin: 1px 0 0; border-radius: 99px; background: var(--line-2); position: relative; cursor: pointer; transition: background .18s; }
+  input[role="switch"]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--text); transition: transform .18s var(--ease), background .18s; }
+  input[role="switch"]:checked { background: var(--text); }
+  input[role="switch"]:checked::after { transform: translateX(14px); background: var(--bg); }
+  input[role="switch"]:disabled { opacity: .5; cursor: wait; }
+
   .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; }
-  .modes button { border-radius: 20px; text-align: left; padding: 12px 16px; }
-  .modes button[aria-checked="true"] { border-color: var(--brand); background: #3A221B; }
-  .modes button[data-mode="bypass"][aria-checked="true"] { border-color: #FF5C5C; background: #3A1B1B; }
-  .switch { display: flex; align-items: center; gap: 14px; cursor: pointer; text-align: left; }
-  .switch input { width: 20px; height: 20px; accent-color: var(--brand); flex: none; }
-  .switch + .switch, #accounts + .switch { margin-top: 14px; }
-  #accounts { margin: 10px 0 0 34px; }
-  #accounts button { margin-bottom: 6px; }
-  .full { width: 100%; }
-  #log { list-style: none; padding: 0; max-height: 220px; overflow-y: auto; }
-  #log li { padding: 7px 0; border-top: 1px solid var(--line); font-size: 13.5px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
-  #log li:first-child { border-top: 0; }
-  #log .fail { color: var(--red); }
+  @media (max-width: 460px) { .modes { grid-template-columns: 1fr; } }
+  .modes button { display: grid; grid-template-columns: 18px 1fr 18px; gap: 4px 12px; height: auto; padding: 14px 16px; border-radius: 18px; border-color: var(--line); text-align: left; white-space: normal; align-items: center; align-content: start; }
+  .modes button > svg:first-child { color: var(--muted); }
+  .modes .small { grid-column: 2 / 4; }
+  .modes .check { visibility: hidden; }
+  .modes button[aria-pressed="true"] { background: var(--surface); border-color: var(--muted); }
+  .modes button[aria-pressed="true"] > svg { visibility: visible; color: var(--text); }
+  .modes button[data-mode="bypass"][aria-pressed="true"] { border-color: var(--red); background: rgb(248 113 113 / .08); }
+  .modes button[data-mode="bypass"][aria-pressed="true"] > svg { color: var(--red); }
+
+  #log { list-style: none; padding: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+  #log li { display: flex; gap: 10px; padding: 11px 16px; font-size: 13px; line-height: 1.45; }
+  #log li + li { border-top: 1px solid var(--line); }
+  #log p { overflow-wrap: anywhere; color: var(--muted); -webkit-user-select: text; user-select: text; }
+  #log time { color: var(--faint); font-variant-numeric: tabular-nums; flex: none; }
+  #log .fail p { color: var(--red); }
+  #log .none { flex-direction: column; align-items: center; gap: 8px; padding: 36px 24px; text-align: center; color: var(--faint); }
+
+  dialog { margin: auto; width: min(400px, calc(100vw - 32px)); padding: 24px; border: 1px solid var(--line-2); border-radius: 24px; background: var(--surface); color: var(--text); box-shadow: 0 16px 40px rgb(0 0 0 / .5); }
+  dialog[open] { animation: rise .18s var(--ease); }
+  dialog::backdrop { background: rgb(0 0 0 / .6); }
+  dialog h3 { font-size: 17px; font-weight: 600; letter-spacing: -.015em; }
+  dialog p { margin-top: 8px; color: var(--muted); text-wrap: pretty; }
+  dialog div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
+  @media (prefers-reduced-motion: reduce) { *, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
 
+<svg hidden>
+  <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="M2 20h20"/></symbol>
+  <symbol id="i-plan" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-ask" viewBox="0 0 24 24"><path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5.4A8.5 8.5 0 1 1 21 12Z"/><path d="M9.6 9.5a2.5 2.5 0 0 1 4.8.8c0 1.6-2.4 2-2.4 3.2M12 16.5h.01"/></symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></symbol>
+  <symbol id="i-bypass" viewBox="0 0 24 24"><path d="M12 12c-2-2.7-4-4-6-4a4 4 0 0 0 0 8c2 0 4-1.3 6-4Zm0 0c2 2.7 4 4 6 4a4 4 0 0 0 0-8c-2 0-4 1.3-6 4Z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.7 5.7 3.7 9s-1.2 6.3-3.7 9c-2.5-2.7-3.7-5.7-3.7-9S9.5 5.7 12 3Z"/></symbol>
+  <symbol id="i-mouse" viewBox="0 0 24 24"><path d="m4 4 6.5 16 2.3-6.9L20 10.5 4 4Z"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m5 8 4 4-4 4M12 17h7"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5-12-7.5Z"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-notebook" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M9 3v18M12.5 8H16M12.5 12H16"/></symbol>
+</svg>
+
 <main id="welcome" hidden>
-  <div class="dots" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <div class="progress" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 
   <section class="step" data-step="hello">
-    <svg class="pip" width="150" height="150" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 14c26 0 42 18 42 42 0 23-16 34-42 34S8 79 8 56c0-24 16-42 42-42Z" fill="#FF7A59"/><path d="M50 15c0-8 5-12 12-12-1 8-5 12-12 12Z" fill="#5FD6A0"/><path d="M28 51q7-8 14 0M58 51q7-8 14 0" fill="none" stroke="#2B1D16" stroke-width="5" stroke-linecap="round"/><path d="M42 65q8 9 16 0" stroke="#2B1D16" stroke-width="4.5" fill="none" stroke-linecap="round"/></svg>
-    <h1>Bienvenue au nid !</h1>
+    <svg class="pok" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 14c26 0 42 18 42 42 0 23-16 34-42 34S8 79 8 56c0-24 16-42 42-42Z" fill="#FF6B4A"/><path d="M50 15c0-8 5-12 12-12-1 8-5 12-12 12Z" fill="#FF6B4A"/><g class="face"><g class="eyes" fill="#161210"><ellipse cx="35" cy="50" rx="5" ry="8"/><ellipse cx="65" cy="50" rx="5" ry="8"/></g><path d="M42 66q8 8 16 0" fill="none" stroke="#161210" stroke-width="4.5" stroke-linecap="round"/></g></svg>
+    <h1>Bienvenue au nid</h1>
     <p class="muted">Ici, tes Poks sortent du navigateur : ils peuvent travailler sur ton ordinateur, avec les limites que tu choisis.</p>
     <button class="main" data-go="address">C’est parti</button>
   </section>
@@ -109,49 +189,65 @@
     <h1>Jusqu’où peuvent-ils aller ?</h1>
     <p class="muted">Tu pourras changer d’avis à tout moment.</p>
     <div class="modes" data-modes></div>
-    <p class="error" data-warning role="alert"></p>
     <button class="main" data-go="ready">Continuer</button>
   </section>
 
   <section class="step" data-step="ready">
-    <svg class="egg" width="120" height="146" viewBox="0 0 80 100" aria-hidden="true"><path d="M40 4c20 0 34 32 34 54 0 23-15 38-34 38S6 81 6 58C6 36 20 4 40 4Z" fill="#FF7A59"/><g fill="#F8ECE2"><circle cx="27" cy="40" r="6"/><circle cx="55" cy="62" r="8"/><circle cx="31" cy="74" r="4"/></g></svg>
-    <h1>Le nid est prêt !</h1>
-    <p class="muted">Dernière chose : ouvre le carnet d’un Pok et active <strong>Ordinateur</strong>.<br>Pour revenir ici, clique sur l’ordinateur en haut à droite, ou fais Ctrl + virgule.</p>
+    <svg class="pok" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 14c26 0 42 18 42 42 0 23-16 34-42 34S8 79 8 56c0-24 16-42 42-42Z" fill="#FF6B4A"/><path d="M50 15c0-8 5-12 12-12-1 8-5 12-12 12Z" fill="#FF6B4A"/><path d="M28 51q7-8 14 0M58 51q7-8 14 0" fill="none" stroke="#161210" stroke-width="5" stroke-linecap="round"/><path d="M42 65q8 9 16 0" fill="none" stroke="#161210" stroke-width="4.5" stroke-linecap="round"/></svg>
+    <h1>Le nid est prêt</h1>
+    <div class="hint card">
+      <div class="item"><svg class="i"><use href="#i-notebook"/></svg><span class="grow"><b>Active l’ordinateur</b><span class="small">Dans le carnet de chaque Pok qui doit y travailler.</span></span></div>
+      <div class="item"><svg class="i"><use href="#i-laptop"/></svg><span class="grow"><b>Reviens quand tu veux</b><span class="small">Avec l’icône d’ordinateur en bas à gauche, ou <kbd>Ctrl ,</kbd></span></span></div>
+    </div>
     <p class="error" role="alert"></p>
     <button class="main" id="enter">Rejoindre la bande</button>
   </section>
-
-  <svg class="hill" viewBox="0 0 1440 130" preserveAspectRatio="none" aria-hidden="true"><path d="M0 62C220 8 470 14 720 52s500 34 720-22v100H0Z" fill="#26332A"/></svg>
 </main>
 
 <main id="home" hidden>
-  <div class="card row" id="status">
-    <span class="dot"></span>
-    <div class="grow"><strong id="computer"></strong><span class="small" id="where"></span></div>
+  <header>
+    <span class="wordmark grow" aria-label="Pokko Nest"><span>pokko-</span>nest</span>
+    <button class="main" id="open">Retourner à Open-Pokko</button>
+  </header>
+  <div class="page">
+    <div>
+      <section class="machine" id="status">
+        <span class="badge"><svg class="i"><use href="#i-laptop"/></svg><span class="dot"></span></span>
+        <div class="grow"><h1 id="computer"></h1><span class="small" id="where"></span></div>
+        <button id="pause"><svg class="i"><use href="#i-pause"/></svg><span></span></button>
+      </section>
+      <p class="error" id="home-error" role="alert"></p>
+
+      <section>
+        <h2>Ce que tes Poks peuvent faire ici</h2>
+        <div class="modes" data-modes></div>
+      </section>
+
+      <section>
+        <h2>Ce que tu leur prêtes</h2>
+        <div class="card">
+          <label class="item"><svg class="i"><use href="#i-globe"/></svg><span class="grow"><b>Navigateur</b><span class="small">Une fenêtre à part que tes Poks pilotent sous tes yeux, sans tes comptes ni tes mots de passe.</span></span><input type="checkbox" role="switch" id="web"></label>
+          <div class="item" id="accounts"><button type="button" id="browser">Connecter mes comptes</button><span class="small">Ouvre leur navigateur : connecte-toi aux sites que tu veux leur confier, puis ferme la fenêtre. Ils s’en souviendront.</span></div>
+          <label class="item"><svg class="i"><use href="#i-mouse"/></svg><span class="grow"><b>Souris et clavier</b><span class="small">Tes Poks voient ton écran et le pilotent. Les captures partent chez ton fournisseur d’IA.</span></span><input type="checkbox" role="switch" id="control"></label>
+          <label class="item"><svg class="i"><use href="#i-terminal"/></svg><span class="grow"><b>Contrôle à distance</b><span class="small">Taper des commandes depuis le web.</span></span><input type="checkbox" role="switch" id="remote"></label>
+        </div>
+      </section>
+    </div>
+    <aside aria-label="Activité">
+      <h2>Ce qui s’est passé</h2>
+      <ul class="card" id="log"></ul>
+    </aside>
+    <footer><button class="link" id="leave">Déconnecter cet ordinateur</button></footer>
   </div>
-  <button class="main" id="open">Retourner à Open-Pokko</button>
-
-  <section>
-    <h2>Ce que tes Poks peuvent faire ici</h2>
-    <div class="modes" data-modes></div>
-    <p class="error" data-warning role="alert"></p>
-  </section>
-
-  <section class="card">
-    <label class="switch"><input type="checkbox" id="web"><span class="grow">Navigateur<span class="small">Une fenêtre à part que tes Poks pilotent sous tes yeux, sans tes comptes ni tes mots de passe.</span></span></label>
-    <div id="accounts"><button type="button" id="browser">Connecter mes comptes</button><span class="small">Ouvre leur navigateur : connecte-toi aux sites que tu veux leur confier, puis ferme la fenêtre. Ils s’en souviendront.</span></div>
-    <label class="switch"><input type="checkbox" id="control"><span class="grow">Souris et clavier<span class="small">Tes Poks voient ton écran et le pilotent. Les captures partent chez ton fournisseur d’IA.</span></span></label>
-    <label class="switch"><input type="checkbox" id="remote"><span class="grow">Contrôle à distance<span class="small">Taper des commandes depuis le web.</span></span></label>
-    <label class="switch"><input type="checkbox" id="paused"><span class="grow">En pause<span class="small">Plus rien ne s’exécute.</span></span></label>
-  </section>
-
-  <section class="card">
-    <h2>Ce qui s’est passé</h2>
-    <ul id="log"></ul>
-  </section>
-  <p class="error" id="home-error" role="alert"></p>
-  <button class="link" id="leave">Déconnecter cet ordinateur</button>
 </main>
+
+<dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+  <form method="dialog">
+    <h3 id="confirm-title"></h3>
+    <p id="confirm-text"></p>
+    <div><button value="no">Annuler</button><button class="danger" id="confirm-yes" value="yes"></button></div>
+  </form>
+</dialog>
 
 <script>
 const { invoke } = window.__TAURI__.core;
@@ -163,40 +259,57 @@ const MODES = [
   ["auto", "Auto", "Ils avancent seuls et demandent si c’est risqué."],
   ["bypass", "Sans limite", "Ils font tout sans rien demander."],
 ];
-let current = null, step = null, actionError = "", warning = "";
+let current = null, step = null, actionError = "", shownLog = "";
+
+function icon(name, className = "") {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", `i ${className}`);
+  svg.append(document.createElementNS("http://www.w3.org/2000/svg", "use"));
+  svg.firstChild.setAttribute("href", `#i-${name}`);
+  return svg;
+}
+
+// Asks before something risky. Resolves to true only on the red button.
+function confirm(title, text, yes) {
+  const box = $("confirm");
+  $("confirm-title").textContent = title;
+  $("confirm-text").textContent = text;
+  $("confirm-yes").textContent = yes;
+  box.returnValue = "";
+  box.showModal();
+  return new Promise((done) => box.addEventListener("close", () => done(box.returnValue === "yes"), { once: true }));
+}
 
 for (const box of document.querySelectorAll("[data-modes]")) {
-  box.setAttribute("role", "radiogroup");
+  box.setAttribute("role", "group");
   box.setAttribute("aria-label", "Mode");
   for (const [id, title, detail] of MODES) {
     const button = document.createElement("button");
     button.type = "button";
-    button.setAttribute("role", "radio");
     button.dataset.mode = id;
     const small = document.createElement("span");
     small.className = "small";
     small.textContent = detail;
-    button.append(title, small);
+    button.append(icon(id), title, icon("check", "check"), small);
     button.addEventListener("click", () => choose(id));
     box.append(button);
   }
 }
 
 async function choose(mode) {
-  // "Sans limite" takes two clicks.
-  if (mode === "bypass" && current.mode !== "bypass" && !warning) {
-    warning = "Sans limite, un Pok peut tout faire sur cet ordinateur, même tout effacer. Clique encore pour confirmer.";
-    return render();
-  }
-  warning = "";
-  await invoke("set", { mode });
-  refresh();
+  if (mode === "bypass" && current.mode !== "bypass" && !(await confirm("Passer en Sans limite ?", "Un Pok pourra tout faire sur cet ordinateur sans te demander, même tout effacer.", "Tout autoriser"))) return;
+  await change({ mode });
+}
+
+async function change(values) {
+  actionError = "";
+  try { await invoke("set", values); } catch (error) { actionError = error; }
+  return refresh();
 }
 
 // A welcome step, or `null` for the settings.
 function go(next) {
   step = next;
-  warning = "";
   render();
   if (next === "address") $("url").focus();
   if (next === "login") $("email").focus();
@@ -206,37 +319,52 @@ function render() {
   const s = current;
   $("welcome").hidden = !step;
   $("home").hidden = !!step;
-  document.querySelectorAll("[data-warning]").forEach((p) => (p.textContent = warning));
-  document.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-checked", b.dataset.mode === s.mode));
+  document.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === s.mode));
   if (step) {
     document.querySelectorAll("[data-step]").forEach((el) => (el.hidden = el.dataset.step !== step));
     const done = STEPS.indexOf(step);
-    document.querySelector(".dots").style.visibility = done ? "visible" : "hidden";
-    document.querySelectorAll(".dots i").forEach((dot, i) => dot.classList.toggle("on", i === done - 1));
+    document.querySelector(".progress").style.visibility = done ? "visible" : "hidden";
+    document.querySelectorAll(".progress i").forEach((dot, i) => dot.classList.toggle("on", i < done));
     return;
   }
-  $("status").className = `card row ${s.status}`;
+  $("status").className = `machine ${s.paused ? "paused" : s.status}`;
   $("computer").textContent = s.name;
-  $("where").textContent = `${s.paused ? "En pause" : s.status === "online" ? "Connecté" : "Reconnexion…"} · ${s.url.replace(/^https?:\/\//, "")}`;
+  $("where").textContent = `${s.paused ? "En pause, plus rien ne s’exécute" : s.status === "online" ? "Connecté" : "Reconnexion…"} · ${s.url.replace(/^https?:\/\//, "")}`;
   if (!$("control").disabled) $("control").checked = s.control;
   $("web").checked = s.web;
   $("accounts").hidden = !s.web;
   $("remote").checked = s.remote;
-  $("paused").checked = s.paused;
+  $("pause").querySelector("use").setAttribute("href", s.paused ? "#i-play" : "#i-pause");
+  $("pause").querySelector("span").textContent = s.paused ? "Reprendre" : "Mettre en pause";
   $("home-error").textContent = actionError || s.error;
-  $("log").replaceChildren(
-    ...(s.log.length ? s.log : [null]).map((e) => {
-      const li = document.createElement("li");
-      if (!e) { li.className = "muted"; li.textContent = "Rien pour l’instant."; return li; }
-      li.className = e.ok ? "" : "fail";
-      li.textContent = `${new Date(e.at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })} · ${e.who} · ${e.what}`;
-      return li;
-    }),
-  );
+  // Only when it changed, so that a selection or a scroll survives the refresh.
+  if (shownLog === (shownLog = JSON.stringify(s.log))) return;
+  $("log").replaceChildren(...(s.log.length ? s.log.map(entry) : [nothing()]));
+}
+
+function entry({ at, who, what, ok }) {
+  const li = document.createElement("li"), text = document.createElement("p"), name = document.createElement("strong"), time = document.createElement("time");
+  li.className = ok ? "" : "fail";
+  name.textContent = who;
+  text.className = "grow";
+  text.append(name, ` ${what}`);
+  time.textContent = new Date(at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  li.append(text, time);
+  return li;
+}
+
+function nothing() {
+  const li = document.createElement("li");
+  li.className = "none";
+  li.append(icon("clock"), "Rien pour l’instant. Chaque action de tes Poks s’affichera ici.");
+  return li;
 }
 
 async function refresh() {
   current = await invoke("state");
+  document.body.classList.toggle("dialog", current.dialog);
+  // Removed from the web while the settings were open.
+  if (current.dialog && !current.connected) return invoke("close_settings");
   // Not connected (first launch, or removed from the web): back to the welcome screens.
   if (!current.connected && (!step || step === "trust" || step === "ready")) {
     if (!$("url").value) $("url").value = current.url;
@@ -291,11 +419,7 @@ $("control").addEventListener("change", async (e) => {
   box.disabled = false;
   refresh();
 });
-$("web").addEventListener("change", async (e) => {
-  actionError = "";
-  try { await invoke("set", { web: e.target.checked }); } catch (error) { actionError = error; }
-  refresh();
-});
+$("web").addEventListener("change", (e) => change({ web: e.target.checked }));
 $("browser").addEventListener("click", async () => {
   $("browser").disabled = true;
   actionError = "";
@@ -303,9 +427,18 @@ $("browser").addEventListener("click", async () => {
   $("browser").disabled = false;
   refresh();
 });
-$("remote").addEventListener("change", (e) => invoke("set", { remote: e.target.checked }).then(refresh));
-$("paused").addEventListener("change", (e) => invoke("set", { paused: e.target.checked }).then(refresh));
-$("leave").addEventListener("click", () => invoke("disconnect").then(() => { step = "hello"; refresh(); }));
+$("remote").addEventListener("change", (e) => change({ remote: e.target.checked }));
+$("pause").addEventListener("click", () => change({ paused: !current.paused }));
+$("leave").addEventListener("click", async () => {
+  if (!(await confirm("Déconnecter cet ordinateur ?", "Tes Poks ne pourront plus y travailler. Il faudra te reconnecter pour revenir.", "Déconnecter"))) return;
+  await invoke("disconnect");
+  if (current.dialog) return;
+  step = "hello";
+  refresh();
+});
+addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && current?.dialog && !$("confirm").open) invoke("close_settings");
+});
 refresh();
 setInterval(refresh, 1000);
 </script>
