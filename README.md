@@ -31,9 +31,11 @@ No Electron: [Tauri](https://tauri.app), Rust and your system's webview. The pro
 
 ## Quick start
 
+Download the AppImage from the [latest release](https://github.com/open-pokko/nest/releases/latest), then:
+
 ```bash
-chmod +x Pokko-Nest.AppImage
-./Pokko-Nest.AppImage
+chmod +x Pokko-Nest-x86_64.AppImage
+./Pokko-Nest-x86_64.AppImage
 ```
 
 1. Enter the address of your Open-Pokko, sign in, choose a permission mode.
@@ -120,6 +122,8 @@ npm run test    # permission rules
 npm run dev
 npm run build   # AppImage in src-tauri/target/release/bundle/
 ```
+
+Publishing a GitHub release tagged `v1.2.3` builds the AppImage with that version and attaches it.
 
 ## Not yet
 

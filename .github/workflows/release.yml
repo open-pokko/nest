@@ -1,0 +1,66 @@
+# Tests on every change. On a published release, builds the AppImage and attaches it.
+name: Nest
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  appimage:
+    # An older Ubuntu, so that the AppImage also starts on older systems.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev patchelf file xdg-utils
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm test
+
+      - name: Build the AppImage
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # The release tag (v1.2.3) gives the version.
+          version="${TAG#v}"
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            npm run build -- --config "{\"version\":\"$version\"}"
+          else
+            npm run build
+          fi
+          mkdir -p out
+          cp src-tauri/target/release/bundle/appimage/*.AppImage out/Pokko-Nest-x86_64.AppImage
+          (cd out && sha256sum Pokko-Nest-x86_64.AppImage > Pokko-Nest-x86_64.AppImage.sha256)
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: Pokko-Nest
+          path: out/
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" out/* --clobber
