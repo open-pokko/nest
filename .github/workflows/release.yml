@@ -112,7 +112,7 @@ jobs:
         with:
           path: out
           merge-multiple: true
-      - run: sha256sum * | tee SHA256SUMS
+      - run: sha256sum * > SHA256SUMS && cat SHA256SUMS
         working-directory: out
       - if: github.event_name == 'release'
         working-directory: out
