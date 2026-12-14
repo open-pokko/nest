@@ -40,15 +40,15 @@ fn place(point: (f64, f64), seen: (u32, u32), screen: (i32, i32)) -> Result<(f64
 #[cfg(target_os = "linux")]
 mod portal {
     use super::*;
-    use ashpd::desktop::remote_desktop::{Axis, DeviceType, KeyState, RemoteDesktop};
-    use ashpd::desktop::screencast::{CursorMode, Screencast, SourceType};
+    use ashpd::desktop::remote_desktop::{Axis, DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions};
+    use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
     use ashpd::desktop::{PersistMode, Session};
     use std::sync::Arc;
     use std::time::Duration;
 
     struct Control {
-        proxy: RemoteDesktop<'static>,
-        session: Session<'static, RemoteDesktop<'static>>,
+        proxy: RemoteDesktop,
+        session: Session<RemoteDesktop>,
         stream: u32,
         screen: (i32, i32),
     }
@@ -68,19 +68,28 @@ mod portal {
         let failed = |e: ashpd::Error| format!("Le système n'a pas donné la main : {e}");
         let proxy = RemoteDesktop::new().await.map_err(failed)?;
         let cast = Screencast::new().await.map_err(failed)?;
-        let session = proxy.create_session().await.map_err(failed)?;
+        let session = proxy.create_session(Default::default()).await.map_err(failed)?;
+        let devices = SelectDevicesOptions::default()
+            .set_devices(DeviceType::KEYBOARD | DeviceType::POINTER)
+            .set_restore_token(Some(restore).filter(|r| !r.is_empty()))
+            .set_persist_mode(PersistMode::ExplicitlyRevoked);
         proxy
-            .select_devices(&session, DeviceType::Keyboard | DeviceType::Pointer, Some(restore).filter(|r| !r.is_empty()), PersistMode::ExplicitlyRevoked)
+            .select_devices(&session, devices)
             .await
             .and_then(|r| r.response())
             .map_err(failed)?;
         // The screen is only needed to say where the pointer goes.
-        cast.select_sources(&session, CursorMode::Embedded, SourceType::Monitor.into(), false, None, PersistMode::DoNot)
+        let sources = SelectSourcesOptions::default()
+            .set_cursor_mode(CursorMode::EMBEDDED)
+            .set_sources(SourceType::MONITOR)
+            .set_multiple(false)
+            .set_persist_mode(PersistMode::DoNot);
+        cast.select_sources(&session, sources)
             .await
             .and_then(|r| r.response())
             .map_err(failed)?;
-        let granted = proxy.start(&session, None).await.and_then(|r| r.response()).map_err(failed)?;
-        let stream = granted.streams().and_then(|s| s.first()).ok_or("Choisis un écran à partager.")?;
+        let granted = proxy.start(&session, None, Default::default()).await.and_then(|r| r.response()).map_err(failed)?;
+        let stream = granted.streams().first().ok_or("Choisis un écran à partager.")?;
         let screen = stream.size().ok_or("Le système n'a pas donné la taille de l'écran.")?;
         let token = granted.restore_token().unwrap_or("").to_string();
         let control = Control { stream: stream.pipe_wire_node_id(), screen, proxy, session };
@@ -105,42 +114,42 @@ mod portal {
         match input {
             Input::Click { x, y, button, double } => {
                 let (x, y) = go((*x, *y))?;
-                proxy.notify_pointer_motion_absolute(session, *stream, x, y).await.map_err(failed)?;
+                proxy.notify_pointer_motion_absolute(session, *stream, x, y, Default::default()).await.map_err(failed)?;
                 pause(60);
                 for _ in 0..if *double { 2 } else { 1 } {
-                    proxy.notify_pointer_button(session, *button, KeyState::Pressed).await.map_err(failed)?;
+                    proxy.notify_pointer_button(session, *button, KeyState::Pressed, Default::default()).await.map_err(failed)?;
                     pause(30);
-                    proxy.notify_pointer_button(session, *button, KeyState::Released).await.map_err(failed)?;
+                    proxy.notify_pointer_button(session, *button, KeyState::Released, Default::default()).await.map_err(failed)?;
                     pause(60);
                 }
             }
             Input::Type(text) => {
                 for c in text.chars() {
-                    proxy.notify_keyboard_keysym(session, keysym(c), KeyState::Pressed).await.map_err(failed)?;
-                    proxy.notify_keyboard_keysym(session, keysym(c), KeyState::Released).await.map_err(failed)?;
+                    proxy.notify_keyboard_keysym(session, keysym(c), KeyState::Pressed, Default::default()).await.map_err(failed)?;
+                    proxy.notify_keyboard_keysym(session, keysym(c), KeyState::Released, Default::default()).await.map_err(failed)?;
                     pause(8);
                 }
             }
             Input::Key(keys) => {
                 let mut result = Ok(());
                 for key in keys {
-                    result = result.and(proxy.notify_keyboard_keysym(session, *key, KeyState::Pressed).await);
+                    result = result.and(proxy.notify_keyboard_keysym(session, *key, KeyState::Pressed, Default::default()).await);
                     pause(15);
                 }
                 // Always let go, even after an error: a stuck Ctrl would be a nightmare.
                 for key in keys.iter().rev() {
-                    result = result.and(proxy.notify_keyboard_keysym(session, *key, KeyState::Released).await);
+                    result = result.and(proxy.notify_keyboard_keysym(session, *key, KeyState::Released, Default::default()).await);
                 }
                 result.map_err(failed)?;
             }
             Input::Scroll { x, up, steps } => {
                 if let Some(point) = x {
                     let (x, y) = go(*point)?;
-                    proxy.notify_pointer_motion_absolute(session, *stream, x, y).await.map_err(failed)?;
+                    proxy.notify_pointer_motion_absolute(session, *stream, x, y, Default::default()).await.map_err(failed)?;
                 }
                 let direction = if *up { -1 } else { 1 };
                 for _ in 0..*steps {
-                    proxy.notify_pointer_axis_discrete(session, Axis::Vertical, direction).await.map_err(failed)?;
+                    proxy.notify_pointer_axis_discrete(session, Axis::Vertical, direction, Default::default()).await.map_err(failed)?;
                     pause(25);
                 }
             }
