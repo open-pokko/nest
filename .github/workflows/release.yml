@@ -1,6 +1,6 @@
 # Tests on every change, on Linux only: the minutes of the other systems cost 2 to 10 times more.
 # On a published release, tests and builds the app for Linux, Windows and macOS, and attaches
-# everything to it. "Run workflow" does the same without a release, to try.
+# everything to it. "Run workflow" does the same without a release, to try: nothing is attached.
 name: Nest
 
 on:
@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: System libraries
         run: |
           sudo apt-get update
@@ -52,13 +52,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: System libraries
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev patchelf file xdg-utils
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -93,7 +93,7 @@ jobs:
           # Every kind that was asked for must be there.
           [ "$(ls out | wc -l)" -eq "$(tr ',' '\n' <<< "$BUNDLES" | wc -l)" ]
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Pokko-Nest-${{ matrix.name }}
           path: out/
@@ -102,21 +102,22 @@ jobs:
   # Apart, so that only this step may write to the repository.
   publish:
     name: Attach to the release
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     needs: app
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: out
           merge-multiple: true
-      - env:
+      - run: sha256sum * > SHA256SUMS && cat SHA256SUMS
+        working-directory: out
+      - if: github.event_name == 'release'
+        working-directory: out
+        env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.event.release.tag_name }}
-        run: |
-          cd out
-          sha256sum * > SHA256SUMS
-          gh release upload "$TAG" * --clobber
+        run: gh release upload "$TAG" * --clobber
