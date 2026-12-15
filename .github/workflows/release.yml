@@ -1,6 +1,6 @@
 # Tests on every change, on Linux only: the minutes of the other systems cost 2 to 10 times more.
 # On a published release, tests and builds the app for Linux, Windows and macOS, and attaches
-# everything to it. "Run workflow" does the same without a release, to try.
+# everything to it. "Run workflow" does the same without a release, to try: nothing is attached.
 name: Nest
 
 on:
@@ -102,21 +102,22 @@ jobs:
   # Apart, so that only this step may write to the repository.
   publish:
     name: Attach to the release
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     needs: app
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: out
           merge-multiple: true
-      - env:
+      - run: sha256sum * > SHA256SUMS && cat SHA256SUMS
+        working-directory: out
+      - if: github.event_name == 'release'
+        working-directory: out
+        env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.event.release.tag_name }}
-        run: |
-          cd out
-          sha256sum * > SHA256SUMS
-          gh release upload "$TAG" * --clobber
+        run: gh release upload "$TAG" * --clobber
