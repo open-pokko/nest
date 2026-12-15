@@ -65,8 +65,8 @@ impl Job {
             Job::Open(t) if t.starts_with("http") => Action::Open,
             Job::Open(t) => Action::Run(t),
             Job::Input(_) => Action::Input,
-            Job::Web(Web::Read { .. } | Web::Show | Web::Close | Web::SignIn(_) | Web::Say { .. }) => Action::Look,
-            Job::Web(Web::Open(_) | Web::Back) => Action::Open,
+            Job::Web(Web::Read { .. } | Web::Show | Web::Close | Web::SignIn(_) | Web::Say { .. } | Web::RecordStop) => Action::Look,
+            Job::Web(Web::Open(_) | Web::Back | Web::RecordStart(_)) => Action::Open,
             Job::Web(web) => Action::Page(web.sensitive()),
         }
     }

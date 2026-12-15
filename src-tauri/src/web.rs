@@ -14,6 +14,7 @@ use tauri::Url;
 
 const PAGE: &str = include_str!("page.js");
 const BUBBLE: &str = include_str!("bubble.js");
+const RECORDER: &str = include_str!("recorder.js");
 
 #[derive(Debug)]
 pub enum Web {
@@ -31,6 +32,9 @@ pub enum Web {
     SignIn(String),
     /// A note in the page telling the user what to do.
     Say { step: String, title: String, text: String },
+    /// The user shows a task: opens the page, then notes what they click and type until `RecordStop`.
+    RecordStart(String),
+    RecordStop,
 }
 
 /// An element of the page, as the Pok named it.
@@ -94,6 +98,14 @@ impl Web {
                 Web::SignIn(url)
             }
             "web_say" => Web::Say { step: text("step"), title: text("title"), text: text("text") },
+            "web_record_start" => {
+                let url = text("url").trim().to_string();
+                if !url.starts_with("http://") && !url.starts_with("https://") {
+                    return Err("Seules les adresses web (http, https) s'ouvrent.".into());
+                }
+                Web::RecordStart(url)
+            }
+            "web_record_stop" => Web::RecordStop,
             other => return Err(format!("Action inconnue : {other}.")),
         })
     }
@@ -109,6 +121,8 @@ impl Web {
             Web::Close => "Navigateur : fermé".into(),
             Web::SignIn(_) => "Navigateur : fenêtre de connexion".into(),
             Web::Say { title, .. } => format!("Navigateur : {title}"),
+            Web::RecordStart(_) => "Navigateur : enregistrer une tâche".into(),
+            Web::RecordStop => "Navigateur : fin de l'enregistrement".into(),
         }
     }
 
@@ -278,7 +292,7 @@ pub fn execute(web: Web, instance: &str) -> Result<Value, String> {
         guard.take();
     }
     if guard.is_none() {
-        if !matches!(web, Web::Open(_)) {
+        if !matches!(web, Web::Open(_) | Web::RecordStart(_)) {
             return Err("Le navigateur est fermé : ouvre d'abord une page.".into());
         }
         *guard = Some(Chrome::launch()?);
@@ -304,6 +318,9 @@ struct Chrome {
     /// What the Pok saw last.
     elements: Vec<Element>,
     url: String,
+    /// While the user shows a task: what the page script injected, and what it has noted so far.
+    recording: Option<String>,
+    recorded: Vec<Value>,
 }
 
 impl Drop for Chrome {
@@ -387,6 +404,8 @@ impl Chrome {
             opened: None,
             elements: Vec::new(),
             url: String::new(),
+            recording: None,
+            recorded: Vec::new(),
         };
         chrome.call("Target.setDiscoverTargets", json!({ "discover": true }), false)?;
         // Only tabs opened from now on are worth following.
@@ -429,6 +448,7 @@ impl Chrome {
                     self.opened = info["targetId"].as_str().map(str::to_string);
                 }
             }
+            self.note(&answer);
             if answer["id"] != id {
                 continue;
             }
@@ -436,6 +456,15 @@ impl Chrome {
                 Some(error) => Err(error["message"].as_str().unwrap_or("Le navigateur a refusé.").to_string()),
                 None => Ok(answer["result"].clone()),
             };
+        }
+    }
+
+    /// A step the page script noted while the user shows a task.
+    fn note(&mut self, answer: &Value) {
+        if answer["method"] == "Runtime.bindingCalled" && answer["params"]["name"] == "pokkoRecord" && self.recorded.len() < 200 {
+            if let Some(step) = answer["params"]["payload"].as_str().and_then(|p| serde_json::from_str::<Value>(p).ok()) {
+                self.recorded.push(step);
+            }
         }
     }
 
@@ -557,6 +586,42 @@ impl Chrome {
             }
             // Handled before getting here.
             Web::Close | Web::SignIn(_) => {}
+            Web::RecordStart(url) => {
+                if same_server(&url, instance) {
+                    return Err(OWN.into());
+                }
+                self.recorded.clear();
+                self.call("Page.enable", json!({}), true)?;
+                self.call("Runtime.enable", json!({}), true)?;
+                let _ = self.call("Runtime.addBinding", json!({ "name": "pokkoRecord" }), true);
+                // Runs in every page opened in this tab from now on, and in the one that is open.
+                let source = format!("({})()", RECORDER.replace("__PAGE__", PAGE));
+                let added = self.call("Page.addScriptToEvaluateOnNewDocument", json!({ "source": source }), true)?;
+                self.recording = added["identifier"].as_str().map(str::to_string);
+                let answer = self.call("Page.navigate", json!({ "url": url }), true)?;
+                if let Some(error) = answer["errorText"].as_str().filter(|e| !e.is_empty()) {
+                    return Err(format!("La page n'a pas pu s'ouvrir ({error})."));
+                }
+                let _ = self.call("Page.bringToFront", json!({}), true);
+                self.settle()?;
+                self.recorded.push(json!({ "action": "open", "url": url }));
+                return Ok(json!({ "output": "Enregistrement en cours." }));
+            }
+            Web::RecordStop => {
+                // What the page sent while nobody was asking anything.
+                while let Ok(message) = self.messages.try_recv() {
+                    self.note(&message);
+                }
+                if let Some(identifier) = self.recording.take() {
+                    let _ = self.call("Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": identifier }), true);
+                    let _ = self.call("Runtime.removeBinding", json!({ "name": "pokkoRecord" }), true);
+                    let _ = self.call("Runtime.disable", json!({}), true);
+                    let _ = self.call("Page.disable", json!({}), true);
+                }
+                let _ = self.evaluate("(() => { window.__pokkoRecording = false; document.getElementById('pokko-rec')?.remove(); return true; })()".into());
+                let steps = std::mem::take(&mut self.recorded);
+                return Ok(json!({ "output": "Enregistrement terminé.", "steps": steps }));
+            }
             Web::Say { step, title, text } => {
                 self.evaluate(format!("({BUBBLE})({}, {}, {})", json!(step), json!(title), json!(text)))?;
                 return Ok(json!({ "output": "Affiché." }));
@@ -620,6 +685,15 @@ mod tests {
         for bad in ["file:///etc/passwd", "chrome://settings", ""] {
             assert!(Web::parse("web_open", &json!({ "url": bad })).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn only_web_addresses_are_recorded() {
+        assert!(matches!(Web::parse("web_record_start", &json!({ "url": "https://example.com" })), Ok(Web::RecordStart(u)) if u == "https://example.com"));
+        for bad in ["file:///etc/passwd", "wikipedia.org", ""] {
+            assert!(Web::parse("web_record_start", &json!({ "url": bad })).is_err(), "{bad}");
+        }
+        assert!(matches!(Web::parse("web_record_stop", &json!({})), Ok(Web::RecordStop)));
     }
 
     #[test]
