@@ -10,6 +10,7 @@ mod media;
 mod notify;
 mod policy;
 mod screen;
+mod tailnet;
 mod tray;
 mod web;
 
@@ -134,21 +135,33 @@ fn hostname() -> String {
     name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "Pokko Nest".into())
 }
 
+/// A machine of the home network or of the user's Tailscale: http is fine there.
+/// Tailscale encrypts everything between its machines, with names like `work` or `work.tail1234.ts.net`
+/// and addresses in 100.64.0.0/10 and fd7a:115c:a1e0::/48.
+fn private(host: &url::Host<&str>) -> bool {
+    match host {
+        url::Host::Domain(name) => {
+            let name = name.to_ascii_lowercase();
+            name == "localhost" || name.ends_with(".local") || name.ends_with(".ts.net") || !name.contains('.')
+        }
+        url::Host::Ipv4(ip) => ip.is_loopback() || ip.is_private() || (ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])),
+        url::Host::Ipv6(ip) => ip.is_loopback() || ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+    }
+}
+
 fn normalize(url: &str) -> Result<String, String> {
     let url = url.trim().trim_end_matches('/');
     let url = if url.starts_with("http://") || url.starts_with("https://") {
         url.into()
-    } else if url.starts_with("localhost") || url.starts_with("127.") || url.starts_with("192.168.") {
-        format!("http://{url}")
     } else {
-        format!("https://{url}")
+        // No scheme: http at home and on Tailscale, https everywhere else.
+        let home = Url::parse(&format!("http://{url}")).ok().is_some_and(|u| u.host().is_some_and(|h| private(&h)));
+        format!("{}://{url}", if home { "http" } else { "https" })
     };
     // A password must not travel in clear over the internet.
     let parsed = Url::parse(&url).map_err(|_| "Cette adresse n'est pas valide.".to_string())?;
-    let host = parsed.host_str().unwrap_or("");
-    let local = host == "localhost" || host == "[::1]" || host.ends_with(".local")
-        || host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback() || ip.is_private());
-    if parsed.scheme() == "http" && !local {
+    let Some(host) = parsed.host() else { return Err("Cette adresse n'est pas valide.".into()) };
+    if parsed.scheme() == "http" && !private(&host) {
         return Err("Utilise une adresse en https:// : en http, ton mot de passe circulerait en clair.".into());
     }
     Ok(url)
@@ -167,8 +180,25 @@ fn show_instance(window: &WebviewWindow, url: &str, code: &str) -> Result<(), St
 async fn check_instance(window: WebviewWindow, url: String) -> Result<String, String> {
     guard(&window)?;
     let url = normalize(&url)?;
-    link::check(&url)?;
-    Ok(url)
+    match link::check(&url) {
+        Ok(()) => Ok(url),
+        // At home or on Tailscale, many instances only speak http: `https://work:3000` then fails, `http://` works.
+        Err(error) => {
+            let plain = url.replacen("https://", "http://", 1);
+            if plain != url && normalize(&plain).is_ok() && link::check(&plain).is_ok() {
+                Ok(plain)
+            } else {
+                Err(error)
+            }
+        }
+    }
+}
+
+/// The machines of the user's Tailscale, suggested under the address.
+#[tauri::command]
+async fn tailnet_machines(window: WebviewWindow) -> Result<Vec<String>, String> {
+    guard(&window)?;
+    Ok(tailnet::machines())
 }
 
 #[tauri::command]
@@ -430,7 +460,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::Builder::new().args([HIDDEN]).build())
         .manage(shared)
-        .invoke_handler(tauri::generate_handler![state, check_instance, connect, open_instance, set, set_control, open_browser, disconnect, close_settings, language, autostart])
+        .invoke_handler(tauri::generate_handler![state, check_instance, tailnet_machines, connect, open_instance, set, set_control, open_browser, disconnect, close_settings, language, autostart])
         .setup(|app| {
             notify::start(app.handle());
             create_window(app.handle())?;
@@ -467,6 +497,24 @@ mod tests {
 
     fn url(s: &str) -> Url {
         Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn http_only_at_home_and_on_tailscale() {
+        // No scheme: http where it stays private, https elsewhere.
+        assert_eq!(normalize("localhost:3000/").unwrap(), "http://localhost:3000");
+        assert_eq!(normalize("work:7531").unwrap(), "http://work:7531");
+        assert_eq!(normalize("10.0.0.4:3000").unwrap(), "http://10.0.0.4:3000");
+        assert_eq!(normalize("100.101.102.103:3000").unwrap(), "http://100.101.102.103:3000");
+        assert_eq!(normalize("work.tail1234.ts.net:3000").unwrap(), "http://work.tail1234.ts.net:3000");
+        assert_eq!(normalize("pokko.example.com").unwrap(), "https://pokko.example.com");
+        // Written by hand, http is accepted only there.
+        for ok in ["http://work:7531", "http://[fd7a:115c:a1e0::1]:3000", "http://WORK.tail1234.TS.NET", "https://work:7531"] {
+            assert!(normalize(ok).is_ok(), "{ok}");
+        }
+        for clear in ["http://pokko.example.com", "http://100.128.0.1", "http://8.8.8.8:3000", "http://[2001:db8::1]"] {
+            assert!(normalize(clear).is_err(), "{clear}");
+        }
     }
 
     #[test]

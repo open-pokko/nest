@@ -13,6 +13,7 @@ tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "3", features = ["json"] }
+url = "2"
 base64 = "0.23"
 dirs = "7"
 libc = "0.2"
