@@ -121,9 +121,13 @@ jobs:
           if-no-files-found: error
 
   # Apart, so that only this step may write to the repository.
+  # Also when a system failed: GitHub's macOS machines are sometimes all busy and the job is dropped
+  # after 15 minutes without starting ("not acquired by Runner"). The other systems are attached anyway,
+  # and latest.json lists only them; "Re-run failed jobs" later builds the missing one and attaches
+  # everything again, latest.json included.
   publish:
     name: Attach to the release
-    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    if: always() && needs.app.result != 'skipped' && (github.event_name == 'release' || github.event_name == 'workflow_dispatch')
     needs: app
     runs-on: ubuntu-latest
     permissions:
