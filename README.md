@@ -48,8 +48,14 @@ The apps are not signed yet, so your system warns you the first time. On Windows
 | | Linux | macOS | Windows |
 |---|:-:|:-:|:-:|
 | The interface, commands and files | ✅ | ✅ | ✅ |
-| The Poks' browser | ✅ | ✅ | not yet |
+| Files between your computer and the conversation | ✅ | ✅ | ✅ |
+| The Poks' browser, filling forms and attaching files in one go | ✅ | ✅ | not yet |
+| Opening an application by its name | ✅ | ✅ | not yet |
 | Screenshots, mouse and keyboard | ✅ | not yet | not yet |
+| The screen read as text, clicking on a word (with [Tesseract](https://github.com/tesseract-ocr/tesseract)) | ✅ | not yet | not yet |
+| Icon near the clock, notifications, start with the computer | ✅ | ✅ | ✅ |
+
+On GNOME, the icon near the clock needs the *AppIndicator* extension; without it, start Pokko Nest again from your menu to bring its window back.
 
 ### First steps
 
@@ -81,9 +87,9 @@ Three switches, all off by default:
 
 - **Browser**: your Poks browse the web in a window you can watch (see below).
 - **Mouse and keyboard**: your Poks see your screen and drive it (see below).
-- **Contrôle à distance**: you type commands from the web interface.
+- **Remote control**: you type commands from the web interface.
 
-And a button, **Mettre en pause**: nothing runs at all until you resume.
+And a button, **Pause**: nothing runs at all until you resume.
 
 <p align="center">
   <img src="docs/settings.png" alt="The settings: modes, what you lend to your Poks, pause and activity log" width="60%">
@@ -97,7 +103,7 @@ The Pok doesn't need to see the screen. It reads the page as text, with every bu
 
 The window has **its own empty profile**: not your accounts, cookies or passwords. Click **Sign in to my accounts** and sign in to the sites you want to trust it with, and it stays signed in. Your Poks can't use it to open your Open-Pokko instance.
 
-A captcha, a password or a code sent to your phone? The Pok pauses and asks you: do it in the window, click **C'est fait**, and it carries on. When it has finished answering, the window closes, unless you asked it to leave the page up.
+A captcha, a password or a code sent to your phone? The Pok pauses and asks you: do it in the window, click **Done**, and it carries on. When it has finished answering, the window closes, unless you asked it to leave the page up.
 
 | Mode | What it can do |
 |---|---|
@@ -107,6 +113,12 @@ A captcha, a password or a code sent to your phone? The Pok pauses and asks you:
 | **No limits** | never asks |
 
 *Auto* recognises risky buttons by their label and their form. It is a good guard, not a perfect one.
+
+A Pok can also fill a whole form in one go, by the names of its fields, and attach a file of your computer to it. Attaching a file always asks, except in *No limits*.
+
+## Files
+
+A Pok can hand you a file of your computer in the conversation (the last download, or a file you name), and put a file of the conversation in your `Documents` folder, without ever replacing one of yours. Both follow the mode like reading and writing files; keys and passwords always ask, except in *No limits*.
 
 ## Mouse and keyboard
 
@@ -119,7 +131,15 @@ It goes through the desktop's official remote control portal, so your system sho
 
 Clicking follows the mode like any other change: *Ask* and *Auto* ask before each one, which gets tedious fast, and approving moves the focus to your browser. In practice this is for *No limits*, while you watch.
 
-You need a model that reads images. With several monitors, mouse control does not work yet.
+With several monitors, mouse control does not work yet.
+
+**Models that don't read images** work too, on Linux: install [Tesseract](https://github.com/tesseract-ocr/tesseract) (`tesseract` and `tesseract-data-eng` on Arch, `tesseract-ocr` on Debian and Ubuntu, plus your language) and a Pok reads your screen as text, then clicks on a word (“click on Next”) instead of a position. A Pok can also open an application by its name, or bring it forward: this one doesn't need the switch, and follows the mode like opening a page.
+
+## In the background
+
+Closing the window doesn't stop Pokko Nest: it stays near the clock, so your Poks keep their access. From the icon: open the window, pause or resume, see the mode, and **Quit**, the only thing that stops it. In the settings, **Start with the computer** (off by default) starts it hidden at login.
+
+When a Pok needs your permission, or waits for you in its browser (a captcha, a code), and the window isn't in front, your system shows a notification: click it to come back to the request. Nothing is notified for what is done without asking.
 
 ## Be careful
 
@@ -150,6 +170,8 @@ Issues and pull requests are welcome: start with the [guide](https://github.com/
 
 - Mouse control with several monitors
 - The browser on Windows, screenshots and mouse on Windows and macOS
+- The screen as text on macOS and Windows, and the list of open windows on Wayland (X11 needs `wmctrl`)
+- Opening an application by its name on Windows
 - Signed apps
 
 ## License
