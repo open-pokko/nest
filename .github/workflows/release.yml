@@ -85,13 +85,18 @@ jobs:
           if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
             echo "{\"version\":\"$version\"}" > version.json
           fi
+          # Nothing left from an older build in the cache.
+          find src-tauri/target -type d -path '*/release/bundle' -prune -exec rm -rf {} +
           npx tauri build --bundles "$BUNDLES" --config version.json ${TARGET:+--target "$TARGET"}
           mkdir out
-          find src-tauri/target -path '*/release/bundle/*' -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*-setup.exe' -o -name '*.dmg' \) |
-            while read -r file; do cp "$file" "out/Pokko-Nest-$NAME.${file##*.}"; done
+          # Only the app: the AppImage tools (linuxdeploy-*.AppImage) are downloaded under bundle/ too.
+          find src-tauri/target -path '*/release/bundle/*' -type f -name 'Pokko Nest*' \( -name '*.AppImage' -o -name '*.deb' -o -name '*-setup.exe' -o -name '*.dmg' \) > found
+          cat found
+          while read -r file; do cp "$file" "out/Pokko-Nest-$NAME.${file##*.}"; done < found
           ls -l out
-          # Every kind that was asked for must be there.
-          [ "$(ls out | wc -l)" -eq "$(tr ',' '\n' <<< "$BUNDLES" | wc -l)" ]
+          # Exactly one file for every kind that was asked for.
+          kinds="$(tr ',' '\n' <<< "$BUNDLES" | wc -l)"
+          [ "$(wc -l < found)" -eq "$kinds" ] && [ "$(ls out | wc -l)" -eq "$kinds" ]
 
       - uses: actions/upload-artifact@v7
         with:
