@@ -149,6 +149,19 @@ fn private(host: &url::Host<&str>) -> bool {
     }
 }
 
+/// `http://work:3000` → `http://work.tail1234.ts.net:3000` when Tailscale knows `work` (see `tailnet::full_name`).
+fn full_tailnet_name(url: String) -> String {
+    let Ok(mut parsed) = Url::parse(&url) else { return url };
+    let Some(url::Host::Domain(host)) = parsed.host() else { return url };
+    if host.contains('.') || host.eq_ignore_ascii_case("localhost") {
+        return url;
+    }
+    match tailnet::full_name(host) {
+        Some(full) if parsed.set_host(Some(&full)).is_ok() => parsed.as_str().trim_end_matches('/').to_string(),
+        _ => url,
+    }
+}
+
 fn normalize(url: &str) -> Result<String, String> {
     let url = url.trim().trim_end_matches('/');
     let url = if url.starts_with("http://") || url.starts_with("https://") {
@@ -179,7 +192,7 @@ fn show_instance(window: &WebviewWindow, url: &str, code: &str) -> Result<(), St
 #[tauri::command]
 async fn check_instance(window: WebviewWindow, url: String) -> Result<String, String> {
     guard(&window)?;
-    let url = normalize(&url)?;
+    let url = full_tailnet_name(normalize(&url)?);
     match link::check(&url) {
         Ok(()) => Ok(url),
         // At home or on Tailscale, many instances only speak http: `https://work:3000` then fails, `http://` works.
