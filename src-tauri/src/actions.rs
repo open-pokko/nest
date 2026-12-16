@@ -421,11 +421,10 @@ mod tests {
 
     /// A home with a document, a key and a download.
     fn home() -> PathBuf {
-        let home = std::env::temp_dir().join(format!("pokko-nest-modes-{}", std::process::id())).canonicalize().unwrap_or_else(|_| {
-            let dir = std::env::temp_dir().join(format!("pokko-nest-modes-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
-            dir.canonicalize().unwrap()
-        });
+        let dir = std::env::temp_dir().join(format!("pokko-nest-modes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // The same real path as the actions get (Windows would add `\\?\` with `canonicalize` alone).
+        let home = resolve(&dir.to_string_lossy(), &dir);
         for (file, content) in [("Documents/cv.pdf", "cv"), (".ssh/id_ed25519", "key"), (".env", "TOKEN=x")] {
             std::fs::create_dir_all(home.join(file).parent().unwrap()).unwrap();
             std::fs::write(home.join(file), content).unwrap();
