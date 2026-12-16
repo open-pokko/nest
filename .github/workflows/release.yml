@@ -48,7 +48,7 @@ jobs:
           - { name: Windows-x86_64, os: windows-latest, bundles: nsis }
           - { name: Windows-arm64, os: windows-11-arm, bundles: nsis }
           # One app for both Apple Silicon and Intel.
-          - { name: macOS-universal, os: macos-latest, bundles: dmg, target: universal-apple-darwin }
+          - { name: macOS-universal, os: macos-latest, bundles: "app,dmg", target: universal-apple-darwin }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -98,19 +98,21 @@ jobs:
           while read -r file; do cp "$file" "out/Pokko-Nest-$NAME.${file##*.}"; done < found
           # What the app updates itself with, and its signature: the AppImage or the installer
           # itself, the app in a .tar.gz on macOS.
-          kinds="$(tr ',' '\n' <<< "$BUNDLES" | wc -l)"
+          # The .app is a folder inside the .dmg: only the files count.
+          kinds="$(tr ',' '\n' <<< "$BUNDLES" | grep -vx app | wc -l)"
+          extra=1
           case "$NAME" in
             Linux-*) sig="$(find src-tauri/target -path '*/release/bundle/appimage/*.AppImage.sig')" ;;
             Windows-*) sig="$(find src-tauri/target -path '*/release/bundle/nsis/*-setup.exe.sig')" ;;
             macOS-*)
               cp "$(find src-tauri/target -path '*/release/bundle/macos/*.app.tar.gz')" "out/Pokko-Nest-$NAME.app.tar.gz"
-              sig="$(find src-tauri/target -path '*/release/bundle/macos/*.app.tar.gz.sig')"; kinds=$((kinds + 1)) ;;
+              sig="$(find src-tauri/target -path '*/release/bundle/macos/*.app.tar.gz.sig')"; extra=2 ;;
           esac
           [ "$(wc -l <<< "$sig")" -eq 1 ] && [ -s "$sig" ]
           cp "$sig" "out/Pokko-Nest-$NAME.sig"
           ls -l out
           # Exactly one file for every kind that was asked for, plus the signature.
-          [ "$(wc -l < found)" -eq "$(tr ',' '\n' <<< "$BUNDLES" | wc -l)" ] && [ "$(ls out | wc -l)" -eq $((kinds + 1)) ]
+          [ "$(wc -l < found)" -eq "$kinds" ] && [ "$(ls out | wc -l)" -eq $((kinds + extra)) ]
 
       - uses: actions/upload-artifact@v7
         with:
