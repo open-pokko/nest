@@ -38,6 +38,8 @@ const EN = {
   "Contrôle à distance": "Remote control",
   "Taper des commandes depuis le web.": "Type commands from the web.",
   "Sur cet ordinateur": "On this computer",
+  "Le nid se réveille": "The nest is waking up",
+  "Sur ton Tailscale": "On your Tailscale",
   "Lancer au démarrage": "Start with the computer",
   "Pokko Nest démarre avec l’ordinateur, discrètement près de l’horloge. Fermer sa fenêtre le laisse tourner ; « Quitter » l’arrête.": "Pokko Nest starts with the computer, quietly near the clock. Closing its window keeps it running; “Quit” stops it.",
 

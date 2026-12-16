@@ -119,7 +119,7 @@ fn state(window: WebviewWindow, shared: State<Shared>) -> Result<Value, String> 
     let c = &inner.config;
     Ok(json!({
         "connected": !c.token.is_empty(), "url": c.url, "name": c.name, "mode": c.mode, "remote": c.remote, "paused": c.paused, "control": c.control, "web": c.web,
-        "dialog": window.label() == SETTINGS,
+        "dialog": window.label() == SETTINGS, "opening": OPENING.load(std::sync::atomic::Ordering::Relaxed),
         "status": inner.status, "error": inner.error, "log": inner.log, "hostname": hostname(),
     }))
 }
@@ -223,10 +223,21 @@ async fn connect(window: WebviewWindow, shared: State<'_, Shared>, url: String, 
     Ok(())
 }
 
+/// On its way to the web interface: our page shows the Pok waking up rather than the settings.
+/// Stays on once the window navigates, since the web interface takes a moment to replace our page.
+static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn open(window: &WebviewWindow, shared: &Shared) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    OPENING.store(true, Ordering::Relaxed);
     let config = shared.config();
-    let answer = link::post(&config.url, "/api/nest/open", Some(&config.token), json!({}), 20).map_err(|e| e.1)?;
-    show_instance(window, &config.url, answer["code"].as_str().unwrap_or(""))
+    let opened = link::post(&config.url, "/api/nest/open", Some(&config.token), json!({}), 20)
+        .map_err(|e| e.1)
+        .and_then(|answer| show_instance(window, &config.url, answer["code"].as_str().unwrap_or("")));
+    if opened.is_err() {
+        OPENING.store(false, Ordering::Relaxed);
+    }
+    opened
 }
 
 #[tauri::command]
@@ -312,6 +323,7 @@ async fn set_control(window: WebviewWindow, shared: State<'_, Shared>, on: bool)
 #[tauri::command]
 async fn disconnect(window: WebviewWindow, shared: State<'_, Shared>) -> Result<(), String> {
     guard(&window)?;
+    OPENING.store(false, std::sync::atomic::Ordering::Relaxed);
     let config = shared.config();
     let _ = link::post(&config.url, "/api/nest/leave", Some(&config.token), json!({}), 10);
     shared.update(|c| {

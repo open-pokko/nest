@@ -51,8 +51,7 @@
   #welcome { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 72px 24px 48px; }
   .progress { position: fixed; top: 28px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
   .progress i { width: 28px; height: 3px; border-radius: 9px; background: var(--line-2); transition: background .25s; }
-  .progress i.on { background: var(--text); }
-  .step { display: flex; flex-direction: column; align-items: center; width: 100%; max-width: 360px; text-align: center; animation: rise .3s var(--ease) both; }
+  .step { display: flex; flex-direction: column; align-items: center; width: 100%; max-width: 360px; text-align: center; }
   .step.wide { max-width: 560px; }
   .step h1 + .muted { margin-top: 10px; font-size: 15px; }
   .step form { display: flex; flex-direction: column; gap: 14px; width: 100%; margin-top: 28px; }
@@ -67,6 +66,46 @@
   .hint { display: flex; flex-direction: column; width: 100%; margin-top: 28px; text-align: left; }
   kbd { font: inherit; font-size: 12px; font-weight: 500; color: var(--muted); padding: 2px 7px; border: 1px solid var(--line-2); border-radius: 7px; white-space: nowrap; }
   @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+  /* A little life on the welcome screens: the steps come in one line after the other, the Pok lands and floats. */
+  #welcome, #splash { position: relative; isolation: isolate; overflow: hidden; }
+  #welcome::before, #splash::before { content: ""; position: absolute; z-index: -1; inset: -20%; pointer-events: none;
+    background: radial-gradient(36% 30% at 30% 35%, rgb(255 107 74 / .09), transparent 70%), radial-gradient(30% 26% at 72% 68%, rgb(255 140 90 / .06), transparent 70%);
+    animation: drift 22s ease-in-out infinite alternate; }
+  @keyframes drift { to { transform: translate(4%, -3%) rotate(8deg) scale(1.08); } }
+  .step > * { animation: rise .5s var(--ease) both; }
+  .step > :nth-child(2) { animation-delay: .07s; } .step > :nth-child(3) { animation-delay: .14s; }
+  .step > :nth-child(4) { animation-delay: .21s; } .step > :nth-child(5) { animation-delay: .28s; } .step > :nth-child(6) { animation-delay: .35s; }
+  .step > .pok-wrap, #splash .pok-wrap { margin-bottom: 24px; transform-origin: 50% 90%; animation: land .8s cubic-bezier(.34, 1.56, .64, 1) both, float 4.6s ease-in-out .8s infinite, glow 3.2s ease-in-out infinite; }
+  .pok-wrap .pok { display: block; margin: 0; cursor: pointer; transform-origin: 50% 90%; }
+  @keyframes land { 0% { opacity: 0; transform: translateY(-36px) scale(.6); } 55% { opacity: 1; transform: translateY(4px) scale(1.06, .92); } 75% { transform: translateY(-3px) scale(.98, 1.03); } 100% { transform: none; } }
+  @keyframes float { 0%, 100% { transform: none; } 50% { transform: translateY(-5px); } }
+  .pok.boing { animation: boing .55s cubic-bezier(.34, 1.56, .64, 1); }
+  @keyframes boing { 30% { transform: scale(1.12, .86); } 60% { transform: translateY(-10px) scale(.94, 1.06); } }
+  @keyframes glow { 0%, 100% { filter: drop-shadow(0 6px 14px rgb(255 107 74 / .12)); } 50% { filter: drop-shadow(0 8px 26px rgb(255 107 74 / .34)); } }
+  .progress i { position: relative; overflow: hidden; }
+  .progress i::after { content: ""; position: absolute; inset: 0; background: var(--text); transform: scaleX(0); transform-origin: left; transition: transform .5s var(--ease); }
+  .progress i.on::after { transform: none; }
+  form.shake label.field input { animation: shake .4s ease-in-out; border-color: var(--red); }
+  @keyframes shake { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
+  button.busy { position: relative; color: transparent !important; }
+  button.busy::after { content: ""; position: absolute; width: 18px; height: 18px; border-radius: 50%; border: 2px solid currentColor; border-color: var(--bg) var(--bg) transparent; animation: spin .7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .tailnet { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin-top: -4px; }
+  .tailnet .small { width: 100%; margin-bottom: 2px; }
+  .tailnet button { height: 28px; padding: 0 12px; font-size: 13px; border-color: var(--line-2); color: var(--muted); animation: rise .4s var(--ease) both; }
+  .tailnet button:hover { color: var(--text); border-color: var(--muted); }
+  .confetti { position: fixed; z-index: 5; width: 8px; height: 8px; border-radius: 2px; pointer-events: none; animation: burst 1.1s cubic-bezier(.2, .7, .3, 1) forwards; }
+  @keyframes burst { 0% { opacity: 1; transform: translate(0, 0) rotate(0); } 100% { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--r)); } }
+  .leaving .pok-wrap { animation: away .5s cubic-bezier(.6, -.3, .7, .4) forwards; }
+  @keyframes away { 40% { transform: scale(1.1, .88); } 100% { opacity: 0; transform: translateY(-60px) scale(.7); } }
+  /* Already connected: the Pok wakes up while the web interface loads. */
+  #splash { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: var(--bg); transition: opacity .35s; }
+  #splash.gone { opacity: 0; pointer-events: none; }
+  #splash p { color: var(--muted); font-size: 15px; animation: rise .5s var(--ease) .3s both; }
+  #splash p::after { content: "…"; display: inline-block; width: 1em; text-align: left; animation: dots 1.4s steps(4) infinite; clip-path: inset(0 100% 0 0); }
+  @keyframes dots { to { clip-path: inset(0 -10% 0 0); } }
+  .online .dot::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid var(--green); animation: ping 2.4s ease-out infinite; }
+  @keyframes ping { 0% { opacity: .7; transform: scale(.6); } 80%, 100% { opacity: 0; transform: scale(1.7); } }
   @keyframes blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.1); } }
   @keyframes look { 0%, 40%, 100% { transform: none; } 48%, 62% { transform: translate(4px, 1px); } 70%, 84% { transform: translate(-4px, 0); } }
 
@@ -153,11 +192,16 @@
   <symbol id="i-notebook" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M9 3v18M12.5 8H16M12.5 12H16"/></symbol>
 </svg>
 
+<div id="splash" hidden aria-live="polite">
+  <div class="pok-wrap"><svg class="pok" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 14c26 0 42 18 42 42 0 23-16 34-42 34S8 79 8 56c0-24 16-42 42-42Z" fill="#FF6B4A"/><path d="M50 15c0-8 5-12 12-12-1 8-5 12-12 12Z" fill="#FF6B4A"/><g class="face"><g class="eyes" fill="#161210"><ellipse cx="35" cy="50" rx="5" ry="8"/><ellipse cx="65" cy="50" rx="5" ry="8"/></g><path d="M42 66q8 8 16 0" fill="none" stroke="#161210" stroke-width="4.5" stroke-linecap="round"/></g></svg></div>
+  <p>Le nid se réveille</p>
+</div>
+
 <main id="welcome" hidden>
   <div class="progress" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 
   <section class="step" data-step="hello">
-    <svg class="pok" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 14c26 0 42 18 42 42 0 23-16 34-42 34S8 79 8 56c0-24 16-42 42-42Z" fill="#FF6B4A"/><path d="M50 15c0-8 5-12 12-12-1 8-5 12-12 12Z" fill="#FF6B4A"/><g class="face"><g class="eyes" fill="#161210"><ellipse cx="35" cy="50" rx="5" ry="8"/><ellipse cx="65" cy="50" rx="5" ry="8"/></g><path d="M42 66q8 8 16 0" fill="none" stroke="#161210" stroke-width="4.5" stroke-linecap="round"/></g></svg>
+    <div class="pok-wrap"><svg class="pok" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 14c26 0 42 18 42 42 0 23-16 34-42 34S8 79 8 56c0-24 16-42 42-42Z" fill="#FF6B4A"/><path d="M50 15c0-8 5-12 12-12-1 8-5 12-12 12Z" fill="#FF6B4A"/><g class="face"><g class="eyes" fill="#161210"><ellipse cx="35" cy="50" rx="5" ry="8"/><ellipse cx="65" cy="50" rx="5" ry="8"/></g><path d="M42 66q8 8 16 0" fill="none" stroke="#161210" stroke-width="4.5" stroke-linecap="round"/></g></svg></div>
     <h1>Bienvenue au nid</h1>
     <p class="muted">Ici, tes Poks sortent du navigateur : ils peuvent travailler sur ton ordinateur, avec les limites que tu choisis.</p>
     <button class="main" data-go="address">C’est parti</button>
@@ -169,6 +213,7 @@
     <p class="muted">L’adresse de ton instance Open-Pokko, celle que tu ouvres dans ton navigateur.</p>
     <form id="address-form">
       <label class="field">Adresse <input id="url" required placeholder="http://127.0.0.1:3000" spellcheck="false" autocapitalize="off"></label>
+      <div class="tailnet" id="tailnet" hidden><span class="small">Sur ton Tailscale</span></div>
       <p class="error" role="alert"></p>
       <button class="main">Continuer</button>
     </form>
@@ -196,7 +241,7 @@
   </section>
 
   <section class="step" data-step="ready">
-    <svg class="pok" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 14c26 0 42 18 42 42 0 23-16 34-42 34S8 79 8 56c0-24 16-42 42-42Z" fill="#FF6B4A"/><path d="M50 15c0-8 5-12 12-12-1 8-5 12-12 12Z" fill="#FF6B4A"/><path d="M28 51q7-8 14 0M58 51q7-8 14 0" fill="none" stroke="#161210" stroke-width="5" stroke-linecap="round"/><path d="M42 65q8 9 16 0" fill="none" stroke="#161210" stroke-width="4.5" stroke-linecap="round"/></svg>
+    <div class="pok-wrap"><svg class="pok" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 14c26 0 42 18 42 42 0 23-16 34-42 34S8 79 8 56c0-24 16-42 42-42Z" fill="#FF6B4A"/><path d="M50 15c0-8 5-12 12-12-1 8-5 12-12 12Z" fill="#FF6B4A"/><path d="M28 51q7-8 14 0M58 51q7-8 14 0" fill="none" stroke="#161210" stroke-width="5" stroke-linecap="round"/><path d="M42 65q8 9 16 0" fill="none" stroke="#161210" stroke-width="4.5" stroke-linecap="round"/></svg></div>
     <h1>Le nid est prêt</h1>
     <div class="hint card">
       <div class="item"><svg class="i"><use href="#i-notebook"/></svg><span class="grow"><b>Active l’ordinateur</b><span class="small">Dans le carnet de chaque Pok qui doit y travailler.</span></span></div>
@@ -320,10 +365,15 @@ async function change(values) {
   return refresh();
 }
 
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+let tailnetAsked = false, firstState = true;
+
 // A welcome step, or `null` for the settings.
 function go(next) {
   step = next;
   render();
+  if (next === "address") suggestTailnet();
+  if (next === "ready") setTimeout(celebrate, 450);
   if (next === "address") $("url").focus();
   if (next === "login") $("email").focus();
 }
@@ -375,6 +425,7 @@ function nothing() {
 
 async function refresh() {
   current = await invoke("state");
+  splash();
   document.body.classList.toggle("dialog", current.dialog);
   // Removed from the web while the settings were open.
   if (current.dialog && !current.connected) return invoke("close_settings");
@@ -390,11 +441,85 @@ async function refresh() {
 
 // Runs a form action: button disabled meanwhile, error shown under the fields.
 async function attempt(button, errorBox, action) {
+  const form = button.closest("form");
   button.disabled = true;
+  button.classList.add("busy");
   errorBox.textContent = "";
-  try { await action(); } catch (error) { errorBox.textContent = t(error); }
+  form?.classList.remove("shake");
+  try {
+    await action();
+  } catch (error) {
+    errorBox.textContent = t(error);
+    void form?.offsetWidth; // so that the shake plays again
+    form?.classList.add("shake");
+  }
   button.disabled = false;
+  button.classList.remove("busy");
 }
+
+// The machines of the user's Tailscale, as shortcuts for the address.
+async function suggestTailnet() {
+  if (tailnetAsked) return;
+  tailnetAsked = true;
+  const names = await invoke("tailnet_machines").catch(() => []);
+  const box = $("tailnet");
+  names.forEach((name, i) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = name;
+    button.style.animationDelay = `${i * 50}ms`;
+    button.addEventListener("click", () => {
+      // Keeps the port already written, otherwise the usual one, ready to be typed over.
+      const port = $("url").value.match(/:(\d+)/)?.[1] ?? "3000";
+      const input = $("url");
+      input.value = `${name}:${port}`;
+      input.focus();
+      input.setSelectionRange(name.length + 1, input.value.length);
+    });
+    box.append(button);
+  });
+  box.hidden = !names.length;
+}
+
+// A handful of confetti around the Pok, when the nest is ready.
+function celebrate() {
+  const pok = document.querySelector('[data-step="ready"] .pok');
+  if (calm.matches || step !== "ready" || !pok) return;
+  const { left, top, width, height } = pok.getBoundingClientRect();
+  const colors = ["#FF6B4A", "#FF9A7A", "#F4F4F5", "#F59E0B", "#34D399"];
+  for (let i = 0; i < 26; i++) {
+    const bit = document.createElement("i");
+    const angle = (i / 26) * Math.PI * 2 + Math.random() * .4, far = 80 + Math.random() * 90;
+    bit.className = "confetti";
+    bit.style.cssText = `left:${left + width / 2}px;top:${top + height / 2}px;background:${colors[i % colors.length]};--x:${Math.cos(angle) * far}px;--y:${Math.sin(angle) * far + 40}px;--r:${Math.random() * 540 - 270}deg;animation-delay:${Math.random() * 80}ms`;
+    if (i % 3 === 0) bit.style.borderRadius = "50%";
+    bit.addEventListener("animationend", () => bit.remove());
+    document.body.append(bit);
+  }
+}
+
+// Already connected at launch: the Pok wakes up until the web interface replaces this page.
+// If the server does not answer, the settings show with the reason.
+function splash() {
+  const box = $("splash");
+  if (firstState) {
+    firstState = false;
+    box.hidden = !(current.connected && !current.dialog);
+  }
+  if (box.hidden || box.classList.contains("gone")) return;
+  if (!current.connected || current.dialog || (!current.opening && performance.now() > 1500)) {
+    box.classList.add("gone");
+    setTimeout(() => (box.hidden = true), 400);
+  }
+}
+
+// A tap on the Pok makes it jump.
+document.querySelectorAll(".pok").forEach((pok) => pok.addEventListener("click", () => {
+  pok.classList.remove("boing");
+  void pok.getBoundingClientRect();
+  pok.classList.add("boing");
+}));
+document.querySelectorAll(".pok").forEach((pok) => pok.addEventListener("animationend", (e) => e.animationName === "boing" && pok.classList.remove("boing")));
 
 document.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => go(b.dataset.go)));
 $("address-form").addEventListener("submit", (event) => {
@@ -416,7 +541,18 @@ $("login-form").addEventListener("submit", (event) => {
     go("trust");
   });
 });
-$("enter").addEventListener("click", (e) => attempt(e.target, e.target.closest("section").querySelector(".error"), () => invoke("open_instance")));
+$("enter").addEventListener("click", (e) => {
+  const section = e.target.closest("section");
+  attempt(e.target, section.querySelector(".error"), async () => {
+    section.classList.add("leaving");
+    try {
+      await Promise.all([invoke("open_instance"), new Promise((r) => setTimeout(r, calm.matches ? 0 : 350))]);
+    } catch (error) {
+      section.classList.remove("leaving");
+      throw error;
+    }
+  });
+});
 $("open").addEventListener("click", async () => {
   $("open").disabled = true;
   actionError = "";
