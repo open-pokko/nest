@@ -6,7 +6,8 @@
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use crate::policy::resolve;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -23,6 +24,10 @@ pub enum Web {
     Read { find: String, part: u64, quiet: bool },
     Click(Target),
     Type { target: Target, text: String, submit: bool },
+    /// Fills several fields of a form at once, found by their label: `(label, value)`.
+    Fill { fields: Vec<(String, String)>, agreed: Option<(String, String)> },
+    /// Puts a file of this computer in a file field of the page.
+    Upload { target: Target, path: PathBuf },
     Back,
     /// Brings the window forward, for the user to do something in it.
     Show,
@@ -57,10 +62,13 @@ struct Element {
     typing: bool,
     /// It belongs to a form that sends data.
     post: bool,
+    /// `champ`, `liste`, `bouton`… as the Pok reads it.
+    #[serde(default)]
+    kind: String,
 }
 
 impl Web {
-    pub fn parse(kind: &str, args: &Value) -> Result<Web, String> {
+    pub fn parse(kind: &str, args: &Value, home: &Path) -> Result<Web, String> {
         let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").to_string();
         let target = || -> Result<Target, String> {
             let number = args.get("ref").and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok())).ok_or("Il manque le numéro de l'élément.")?;
@@ -87,6 +95,27 @@ impl Web {
             "web_read" => Web::Read { find: text("find"), part: args.get("part").and_then(Value::as_u64).unwrap_or(1).clamp(1, 1000), quiet: args["quiet"] == true },
             "web_click" => Web::Click(target()?),
             "web_type" => Web::Type { target: target()?, text: text("text").chars().take(2000).collect(), submit: args["submit"] == true },
+            "web_fill" => {
+                let fields: Vec<(String, String)> = args["fields"]
+                    .as_object()
+                    .map(|o| o.iter().map(|(k, v)| (k.trim().chars().take(100).collect(), v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()).chars().take(2000).collect())).filter(|(k, _): &(String, String)| !k.is_empty()).take(40).collect())
+                    .unwrap_or_default();
+                if fields.is_empty() {
+                    return Err("Donne au moins un champ : { \"Nom\": \"Dupont\" }.".into());
+                }
+                let agreed = match (args.get("page").and_then(Value::as_str), args.get("element").and_then(Value::as_str)) {
+                    (Some(page), Some(element)) => Some((page.to_string(), element.to_string())),
+                    _ => None,
+                };
+                Web::Fill { fields, agreed }
+            }
+            "web_upload" => {
+                let path = resolve(&text("path"), home);
+                if text("path").trim().is_empty() || !path.is_file() {
+                    return Err("Il faut le chemin d'un fichier de cet ordinateur, ex. ~/Documents/cv.pdf.".into());
+                }
+                Web::Upload { target: target()?, path }
+            }
             "web_back" => Web::Back,
             "web_show" => Web::Show,
             "web_close" => Web::Close,
@@ -116,6 +145,8 @@ impl Web {
             Web::Read { .. } => "Navigateur : lire la page".into(),
             Web::Click(t) => format!("Navigateur : cliquer sur {}", label(t.number)),
             Web::Type { target, .. } => format!("Navigateur : écrire dans {}", label(target.number)),
+            Web::Fill { fields, .. } => format!("Navigateur : remplir {}", fields.iter().map(|f| f.0.as_str()).collect::<Vec<_>>().join(", ")),
+            Web::Upload { path, .. } => format!("Navigateur : joindre le fichier {}", path.display()),
             Web::Back => "Navigateur : page précédente".into(),
             Web::Show => "Navigateur : te demande un coup de main".into(),
             Web::Close => "Navigateur : fermé".into(),
@@ -131,19 +162,24 @@ impl Web {
         match self {
             Web::Click(t) => element(t.number).is_none_or(|e| e.click),
             Web::Type { target, submit, .. } => element(target.number).is_none_or(|e| e.typing || (*submit && e.post)),
+            // A field we can't find, or one for something personal.
+            Web::Fill { fields, .. } => lock().as_ref().is_none_or(|c| fill_sensitive(&c.elements, fields)),
+            // A file leaves this computer: always worth asking in the careful modes.
+            Web::Upload { .. } => true,
             _ => false,
         }
     }
 
     /// What the user is asked to agree to: the page and the element's name.
     pub fn subject(&self) -> Option<(String, String)> {
-        let number = match self {
-            Web::Click(t) => t.number,
-            Web::Type { target, .. } => target.number,
-            _ => return None,
-        };
         let guard = lock();
         let chrome = guard.as_ref()?;
+        let number = match self {
+            Web::Click(t) => t.number,
+            Web::Type { target, .. } | Web::Upload { target, .. } => target.number,
+            Web::Fill { fields, .. } => return Some((chrome.url.clone(), names(&matched(&chrome.elements, fields)))),
+            _ => return None,
+        };
         let element = chrome.elements.iter().find(|e| e.number == number)?;
         Some((chrome.url.clone(), element.name.clone()))
     }
@@ -157,6 +193,57 @@ fn lock() -> std::sync::MutexGuard<'static, Option<Chrome>> {
 
 fn element(number: u64) -> Option<Element> {
     lock().as_ref()?.elements.iter().find(|e| e.number == number).cloned()
+}
+
+/// Lowercase, no accents, no punctuation, no spaces: « E-mail » and « email » are the same field.
+fn simple(text: &str) -> String {
+    let plain: String = text
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'à' | 'â' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            c if c.is_alphanumeric() || c == '@' => c,
+            _ => ' ',
+        })
+        .collect();
+    plain.split_whitespace().collect()
+}
+
+/// The field of the page for each label: same name first, then a name that starts with it, then one that contains it.
+fn matched(elements: &[Element], fields: &[(String, String)]) -> Vec<Option<Element>> {
+    let mut used = Vec::new();
+    fields
+        .iter()
+        .map(|(label, _)| {
+            let want = simple(label);
+            let free: Vec<&Element> = elements.iter().filter(|e| (e.kind == "champ" || e.kind == "liste") && !used.contains(&e.number)).collect();
+            let name = |e: &&Element| simple(&e.name);
+            let found = free
+                .iter()
+                .find(|e| name(e) == want)
+                .or_else(|| free.iter().find(|e| name(e).starts_with(&want)))
+                .or_else(|| free.iter().find(|e| !want.is_empty() && name(e).contains(&want)))
+                .map(|e| (*e).clone());
+            if let Some(e) = &found {
+                used.push(e.number);
+            }
+            found
+        })
+        .collect()
+}
+
+/// Filling these fields asks in Auto when one of them is personal (password, e-mail, card…) or can't be found.
+fn fill_sensitive(elements: &[Element], fields: &[(String, String)]) -> bool {
+    matched(elements, fields).iter().any(|m| m.as_ref().is_none_or(|e| e.typing))
+}
+
+fn names(found: &[Option<Element>]) -> String {
+    found.iter().map(|e| e.as_ref().map(|e| e.name.as_str()).unwrap_or("?")).collect::<Vec<_>>().join(", ")
 }
 
 fn label(number: u64) -> String {
@@ -540,6 +627,33 @@ impl Chrome {
         Ok(page)
     }
 
+    /// Writes in a field, replacing what is there. A list picks the matching choice.
+    fn type_into(&mut self, target: &Target, text: &str, submit: bool) -> Result<(), String> {
+        // Select what is already there, so the new text replaces it. A list picks the matching choice.
+        let script = format!(
+            "const text = {}; e.focus(); if (e.tagName === 'SELECT') {{ const o = [...e.options].find((o) => o.text.trim().toLowerCase() === text.trim().toLowerCase() || o.value === text); if (!o) return 'missing'; e.value = o.value; e.dispatchEvent(new Event('input', {{ bubbles: true }})); e.dispatchEvent(new Event('change', {{ bubbles: true }})); return 'chosen'; }} if (e.select) e.select(); else getSelection().selectAllChildren(e); return 'ready';",
+            json!(text)
+        );
+        match self.on_element(target, &script)?.as_str() {
+            Some("missing") => return Err("Ce choix n'est pas dans la liste.".into()),
+            Some("ready") => {
+                self.call("Input.insertText", json!({ "text": text }), true)?;
+            }
+            _ => {}
+        }
+        if submit {
+            let enter = json!({ "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13 });
+            let mut down = enter.clone();
+            down["type"] = "keyDown".into();
+            down["text"] = "\r".into();
+            let mut up = enter;
+            up["type"] = "keyUp".into();
+            self.call("Input.dispatchKeyEvent", down, true)?;
+            self.call("Input.dispatchKeyEvent", up, true)?;
+        }
+        Ok(())
+    }
+
     /// Checks the element is still the one the Pok (and the user) saw, then runs `script` on it.
     fn on_element(&mut self, target: &Target, script: &str) -> Result<Value, String> {
         let name = self.elements.iter().find(|e| e.number == target.number).map(|e| e.name.clone()).ok_or("Élément introuvable : relis la page.")?;
@@ -561,7 +675,7 @@ impl Chrome {
 
     fn act(&mut self, web: Web, instance: &str) -> Result<Value, String> {
         self.attach()?;
-        if matches!(web, Web::Click(_) | Web::Type { .. }) {
+        if matches!(web, Web::Click(_) | Web::Type { .. } | Web::Fill { .. } | Web::Upload { .. }) {
             let current = self.evaluate("location.href".into())?;
             if same_server(current.as_str().unwrap_or(""), instance) {
                 return Err(OWN.into());
@@ -637,28 +751,42 @@ impl Chrome {
                 self.settle()?;
             }
             Web::Type { target, text, submit } => {
-                // Select what is already there, so the new text replaces it. A list picks the matching choice.
-                let script = format!(
-                    "const text = {}; e.focus(); if (e.tagName === 'SELECT') {{ const o = [...e.options].find((o) => o.text.trim().toLowerCase() === text.trim().toLowerCase() || o.value === text); if (!o) return 'missing'; e.value = o.value; e.dispatchEvent(new Event('input', {{ bubbles: true }})); e.dispatchEvent(new Event('change', {{ bubbles: true }})); return 'chosen'; }} if (e.select) e.select(); else getSelection().selectAllChildren(e); return 'ready';",
-                    json!(text)
-                );
-                match self.on_element(&target, &script)?.as_str() {
-                    Some("missing") => return Err("Ce choix n'est pas dans la liste.".into()),
-                    Some("ready") => {
-                        self.call("Input.insertText", json!({ "text": text }), true)?;
+                self.type_into(&target, &text, submit)?;
+                self.settle()?;
+            }
+            Web::Fill { fields, agreed } => {
+                let found = matched(&self.elements, &fields);
+                if let Some((page, element)) = &agreed {
+                    let current = self.evaluate("location.href".into())?;
+                    if current != page.as_str() || &names(&found) != element {
+                        return Err("La page a changé depuis la demande : relis-la.".into());
                     }
-                    _ => {}
                 }
-                if submit {
-                    let enter = json!({ "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13 });
-                    let mut down = enter.clone();
-                    down["type"] = "keyDown".into();
-                    down["text"] = "\r".into();
-                    let mut up = enter;
-                    up["type"] = "keyUp".into();
-                    self.call("Input.dispatchKeyEvent", down, true)?;
-                    self.call("Input.dispatchKeyEvent", up, true)?;
+                let (mut filled, mut missing) = (Vec::new(), Vec::new());
+                for ((label, value), element) in fields.iter().zip(found) {
+                    let Some(element) = element else {
+                        missing.push(label.clone());
+                        continue;
+                    };
+                    let target = Target { number: element.number, agreed: None };
+                    match self.type_into(&target, value, false) {
+                        Ok(()) => filled.push(format!("{label} → « {} »", element.name)),
+                        Err(error) => missing.push(format!("{label} ({error})")),
+                    }
                 }
+                self.settle()?;
+                let mut page = self.look("", 1, false)?;
+                page["filled"] = json!(filled);
+                page["missing"] = json!(missing);
+                return Ok(page);
+            }
+            Web::Upload { target, path } => {
+                if self.on_element(&target, "return e.tagName === 'INPUT' && e.type === 'file' ? 'file' : 'other';")?.as_str() != Some("file") {
+                    return Err("Cet élément n'est pas un champ de fichier : cherche celui qui dit « Parcourir », « Choisir un fichier » ou « Joindre ».".into());
+                }
+                let found = self.call("Runtime.evaluate", json!({ "expression": format!("document.querySelector('[data-pokko=\"{}\"]')", target.number) }), true)?;
+                let object = found["result"]["objectId"].as_str().ok_or("Élément introuvable : relis la page.")?.to_string();
+                self.call("DOM.setFileInputFiles", json!({ "files": [path.to_string_lossy()], "objectId": object }), true)?;
                 self.settle()?;
             }
             Web::Back => {
@@ -681,19 +809,19 @@ mod tests {
 
     #[test]
     fn only_web_addresses_open() {
-        assert!(matches!(Web::parse("web_open", &json!({ "url": "wikipedia.org" })), Ok(Web::Open(u)) if u == "https://wikipedia.org"));
+        assert!(matches!(Web::parse("web_open", &json!({ "url": "wikipedia.org" }), Path::new("/")), Ok(Web::Open(u)) if u == "https://wikipedia.org"));
         for bad in ["file:///etc/passwd", "chrome://settings", ""] {
-            assert!(Web::parse("web_open", &json!({ "url": bad })).is_err(), "{bad}");
+            assert!(Web::parse("web_open", &json!({ "url": bad }), Path::new("/")).is_err(), "{bad}");
         }
     }
 
     #[test]
     fn only_web_addresses_are_recorded() {
-        assert!(matches!(Web::parse("web_record_start", &json!({ "url": "https://example.com" })), Ok(Web::RecordStart(u)) if u == "https://example.com"));
+        assert!(matches!(Web::parse("web_record_start", &json!({ "url": "https://example.com" }), Path::new("/")), Ok(Web::RecordStart(u)) if u == "https://example.com"));
         for bad in ["file:///etc/passwd", "wikipedia.org", ""] {
-            assert!(Web::parse("web_record_start", &json!({ "url": bad })).is_err(), "{bad}");
+            assert!(Web::parse("web_record_start", &json!({ "url": bad }), Path::new("/")).is_err(), "{bad}");
         }
-        assert!(matches!(Web::parse("web_record_stop", &json!({})), Ok(Web::RecordStop)));
+        assert!(matches!(Web::parse("web_record_stop", &json!({}), Path::new("/")), Ok(Web::RecordStop)));
     }
 
     #[test]
@@ -704,8 +832,52 @@ mod tests {
         assert!(!same_server("https://example.com", "https://pokko.example.com"));
     }
 
+    fn field(number: u64, name: &str, kind: &str, typing: bool) -> Element {
+        Element { number, name: name.into(), click: false, typing, post: true, kind: kind.into() }
+    }
+
+    fn fields(names: &[&str]) -> Vec<(String, String)> {
+        names.iter().map(|n| (n.to_string(), "x".to_string())).collect()
+    }
+
+    #[test]
+    fn a_form_is_filled_by_the_labels_people_read() {
+        let page = vec![field(1, "Rechercher", "bouton", false), field(2, "Nom de famille", "champ", false), field(3, "Ville", "champ", false), field(4, "E-mail", "champ", true), field(5, "Pays", "liste", false)];
+        let found = matched(&page, &fields(&["ville", "Nom", "email", "Pays", "Téléphone"]));
+        let numbers: Vec<Option<u64>> = found.iter().map(|e| e.as_ref().map(|e| e.number)).collect();
+        assert_eq!(numbers, vec![Some(3), Some(2), Some(4), Some(5), None]);
+        // A button is never a field, and one field is never filled twice.
+        assert!(matched(&page, &fields(&["Rechercher"]))[0].is_none());
+        assert!(matched(&page, &fields(&["Ville", "Ville"]))[1].is_none());
+    }
+
+    #[test]
+    fn filling_asks_in_auto_only_for_what_is_personal_or_unknown() {
+        let page = vec![field(1, "Ville", "champ", false), field(2, "Mot de passe", "champ", true)];
+        assert!(!fill_sensitive(&page, &fields(&["Ville"])));
+        assert!(fill_sensitive(&page, &fields(&["Ville", "Mot de passe"])));
+        assert!(fill_sensitive(&page, &fields(&["Code postal"])));
+        // No page read yet: ask.
+        assert!(Web::parse("web_fill", &json!({ "fields": { "Ville": "Lyon" } }), Path::new("/")).unwrap().sensitive());
+        assert!(Web::parse("web_fill", &json!({ "fields": {} }), Path::new("/")).is_err());
+    }
+
+    #[test]
+    fn only_a_real_file_is_uploaded() {
+        let home = std::env::temp_dir();
+        let file = home.join(format!("pokko-upload-{}.txt", std::process::id()));
+        std::fs::write(&file, "cv").unwrap();
+        let name = file.file_name().unwrap().to_string_lossy().to_string();
+        let upload = Web::parse("web_upload", &json!({ "ref": 3, "path": format!("~/{name}") }), &home).unwrap();
+        assert!(upload.sensitive(), "a file leaving the computer asks in Auto");
+        assert!(Web::parse("web_upload", &json!({ "ref": 3, "path": "~/nowhere.pdf" }), &home).is_err());
+        assert!(Web::parse("web_upload", &json!({ "ref": 3, "path": "" }), &home).is_err());
+        assert!(Web::parse("web_upload", &json!({ "path": format!("~/{name}") }), &home).is_err());
+        std::fs::remove_file(file).unwrap();
+    }
+
     #[test]
     fn an_unknown_element_counts_as_sensitive() {
-        assert!(Web::parse("web_click", &json!({ "ref": 999 })).unwrap().sensitive());
+        assert!(Web::parse("web_click", &json!({ "ref": 999 }), Path::new("/")).unwrap().sensitive());
     }
 }

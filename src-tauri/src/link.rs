@@ -5,6 +5,7 @@ use crate::actions::{self, Job};
 use crate::config::Config;
 use crate::control;
 use crate::policy::{judge, Verdict};
+use crate::screen::Screen;
 use crate::Shared;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -62,10 +63,17 @@ fn handle(shared: &Shared, job: &Value) -> Value {
     if from_user && kind != "screen" && !config.remote {
         return json!({ "error": "Le contrôle à distance est coupé. Active-le dans Pokko Nest, sur l'ordinateur." });
     }
-    let input = matches!(parsed, Job::Input(_));
+    // A click on a word moves the mouse too.
+    let input = matches!(parsed, Job::Input(_) | Job::Text(Screen::ClickText { .. }));
+    // Reading the screen as text shows it, like a screenshot the Pok can read.
+    let reads_screen = matches!(&parsed, Job::Text(screen) if screen.needs_control());
     // Mouse and keyboard have their own switch, and are for Poks only.
-    if input && (!config.control || from_user) {
+    if (input || reads_screen) && (!config.control || from_user) {
         return json!({ "error": "La souris et le clavier sont désactivés. L'interrupteur est dans Pokko Nest, sur l'ordinateur." });
+    }
+    // Files and applications are for Poks only too.
+    if from_user && matches!(parsed, Job::Text(_) | Job::FileGet(_) | Job::FilePut(..)) {
+        return json!({ "error": "Cette action est réservée aux Poks." });
     }
     let browser = matches!(parsed, Job::Web(_));
     // So has the browser.
@@ -103,7 +111,9 @@ fn handle(shared: &Shared, job: &Value) -> Value {
     }
     let summary = parsed.summary();
     let screen = matches!(parsed, Job::Screen);
-    let shows = input || matches!(parsed, Job::Open(_));
+    let mouse = matches!(parsed, Job::Input(_));
+    // A click on a word brings its own picture.
+    let shows = mouse || matches!(parsed, Job::Open(_));
     let mut result = parsed.execute(&home, &config.url);
     // The checks made while waiting for you to sign in would fill the log.
     if !(kind == "web_say" || kind == "web_read" && job["args"]["quiet"] == true) {
@@ -112,7 +122,7 @@ fn handle(shared: &Shared, job: &Value) -> Value {
     // With the control on, a Pok gets pictures it can click on, and sees what its action did.
     if config.control && !from_user && result.is_ok() && (screen || shows) {
         if shows {
-            std::thread::sleep(Duration::from_millis(if input { 900 } else { 3000 }));
+            std::thread::sleep(Duration::from_millis(if mouse { 900 } else { 3000 }));
         }
         let seen = actions::screenshot().and_then(|png| control::picture(&png));
         match (seen, &mut result) {
@@ -128,8 +138,21 @@ fn handle(shared: &Shared, job: &Value) -> Value {
     result.unwrap_or_else(|error| json!({ "error": error }))
 }
 
+/// What this version of Nest knows how to do on this system, beyond commands and files. The server
+/// only offers a Pok the tools listed here.
+pub fn features() -> Vec<&'static str> {
+    let mut all = vec!["file_get", "file_put", "web_fill", "web_upload"];
+    if cfg!(target_os = "linux") {
+        all.extend(["screen_read", "click_text"]);
+    }
+    if cfg!(any(target_os = "linux", target_os = "macos")) {
+        all.push("app");
+    }
+    all
+}
+
 fn describe(config: &Config, hello: bool) -> Value {
-    json!({ "mode": config.mode, "remote": config.remote, "paused": config.paused, "control": config.control && !config.paused, "web": config.web && !config.paused, "hello": hello })
+    json!({ "mode": config.mode, "remote": config.remote, "paused": config.paused, "control": config.control && !config.paused, "web": config.web && !config.paused, "hello": hello, "features": features() })
 }
 
 /// Tells the server about a changed setting right away.
@@ -182,5 +205,40 @@ pub fn listen(shared: Shared) {
                 std::thread::sleep(Duration::from_secs(5));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_screen_is_read_only_with_mouse_and_keyboard_on() {
+        let shared = Shared::default();
+        for kind in ["screen_read", "click_text"] {
+            let answer = handle(&shared, &json!({ "kind": kind, "args": { "text": "OK" }, "by": "Pip" }));
+            assert!(answer["error"].as_str().unwrap_or("").contains("souris"), "{kind}: {answer}");
+        }
+        // Applications don't need it.
+        let answer = handle(&shared, &json!({ "kind": "app", "args": { "action": "list" }, "check": true }));
+        assert_eq!(answer["verdict"], "allow");
+    }
+
+    #[test]
+    fn files_and_screen_are_for_poks_only() {
+        let shared = Shared::default();
+        shared.0.lock().unwrap().config.remote = true;
+        let answer = handle(&shared, &json!({ "kind": "app", "args": { "action": "list" }, "from": "user" }));
+        assert!(answer["error"].is_string(), "{answer}");
+    }
+
+    #[test]
+    fn the_server_learns_what_this_nest_can_do() {
+        let state = describe(&Config::default(), true);
+        let features: Vec<&str> = state["features"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        for always in ["file_get", "file_put", "web_fill", "web_upload"] {
+            assert!(features.contains(&always), "{always}");
+        }
+        assert_eq!(features.contains(&"screen_read"), cfg!(target_os = "linux"));
     }
 }

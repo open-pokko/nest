@@ -2,6 +2,7 @@
 
 use crate::input::Input;
 use crate::policy::{resolve, Action};
+use crate::screen::Screen;
 use crate::web::Web;
 use base64::Engine;
 use serde_json::{json, Value};
@@ -12,6 +13,8 @@ use std::time::{Duration, Instant};
 
 const MAX_OUTPUT: usize = 12_000;
 const MAX_FILE: u64 = 2_000_000;
+/// Files sent to the conversation.
+const MAX_SENT: u64 = 25_000_000;
 const TIMEOUT: Duration = Duration::from_secs(120);
 
 /// A job sent by the server, already understood.
@@ -24,6 +27,12 @@ pub enum Job {
     Open(String),
     Input(Input),
     Web(Web),
+    /// The screen read as text, a click on a word, an application by its name.
+    Text(Screen),
+    /// A file of this computer, sent to the conversation.
+    FileGet(PathBuf),
+    /// A file of the conversation, put on this computer.
+    FilePut(PathBuf, Vec<u8>),
 }
 
 impl Job {
@@ -50,7 +59,19 @@ impl Job {
                 }
             }
             "click" | "type" | "key" | "scroll" => Job::Input(Input::parse(kind, args)?),
-            web if web.starts_with("web_") => Job::Web(Web::parse(web, args)?),
+            web if web.starts_with("web_") => Job::Web(Web::parse(web, args, home)?),
+            "screen_read" | "click_text" | "app" => Job::Text(Screen::parse(kind, args)?),
+            "file_get" => Job::FileGet(match text("path") {
+                Some(path) => resolve(&path, home),
+                None => latest_download(home)?,
+            }),
+            "file_put" => {
+                let data = base64::engine::general_purpose::STANDARD.decode(args.get("base64").and_then(Value::as_str).unwrap_or("").as_bytes()).map_err(|_| "Fichier illisible.".to_string())?;
+                if data.len() as u64 > MAX_SENT {
+                    return Err("Fichier trop gros (25 Mo au maximum).".into());
+                }
+                Job::FilePut(resolve(&need("path")?, home), data)
+            }
             other => return Err(format!("Action inconnue : {other}.")),
         })
     }
@@ -68,6 +89,17 @@ impl Job {
             Job::Web(Web::Read { .. } | Web::Show | Web::Close | Web::SignIn(_) | Web::Say { .. } | Web::RecordStop) => Action::Look,
             Job::Web(Web::Open(_) | Web::Back | Web::RecordStart(_)) => Action::Open,
             Job::Web(web) => Action::Page(web.sensitive()),
+            Job::Text(Screen::Read) => Action::Look,
+            Job::Text(Screen::ClickText { .. }) => Action::Input,
+            Job::Text(Screen::App { action, .. }) => match action.as_str() {
+                "list" => Action::Look,
+                // An application of the menu, without arguments: like opening a page.
+                "open" | "focus" => Action::Open,
+                _ => Action::Input,
+            },
+            // Sending a file away is reading it; secrets ask.
+            Job::FileGet(p) => Action::Read(p),
+            Job::FilePut(p, _) => Action::Write(p),
         }
     }
 
@@ -82,12 +114,37 @@ impl Job {
             Job::Open(t) => format!("Ouvrir {t}"),
             Job::Input(input) => input.summary(),
             Job::Web(web) => web.summary(),
+            Job::Text(screen) => screen.summary(),
+            Job::FileGet(p) => format!("Envoyer {} dans la conversation", p.display()),
+            Job::FilePut(p, _) => format!("Recevoir {}", p.display()),
         }
     }
 
     pub fn execute(self, home: &Path, instance: &str) -> Result<Value, String> {
         match self {
             Job::Web(web) => crate::web::execute(web, instance),
+            Job::Text(screen) => screen.execute(),
+            Job::FileGet(path) => {
+                let meta = std::fs::metadata(&path).map_err(|_| format!("Fichier introuvable : {}", path.display()))?;
+                if !meta.is_file() {
+                    return Err("Ce n'est pas un fichier.".into());
+                }
+                if meta.len() > MAX_SENT {
+                    return Err("Fichier trop gros (25 Mo au maximum).".into());
+                }
+                let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                Ok(json!({ "name": name, "size": meta.len(), "base64": base64::engine::general_purpose::STANDARD.encode(bytes) }))
+            }
+            Job::FilePut(path, data) => {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                // Never over a file of the user's: « cv (2).pdf ».
+                let path = free_name(&path);
+                std::fs::write(&path, &data).map_err(|e| e.to_string())?;
+                Ok(json!({ "output": format!("Fichier reçu : {}", path.display()), "path": path.to_string_lossy() }))
+            }
             Job::Screen => screenshot().map(|png| json!({ "image": base64::engine::general_purpose::STANDARD.encode(png) })),
             Job::List(path) => list(&path),
             Job::Read(path) => read(&path),
@@ -114,6 +171,34 @@ impl Job {
             }
         }
     }
+}
+
+/// The newest file of the Downloads folder, skipping those still downloading.
+fn latest_download(home: &Path) -> Result<PathBuf, String> {
+    let folder = dirs::download_dir().unwrap_or_else(|| home.join("Downloads"));
+    std::fs::read_dir(&folder)
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            !name.starts_with('.') && !name.ends_with(".crdownload") && !name.ends_with(".part")
+        })
+        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
+        .map(|e| e.path())
+        .ok_or_else(|| "Aucun fichier dans Téléchargements. Clique d'abord sur le lien de téléchargement de la page.".into())
+}
+
+/// The same name if it is free, else « name (2).ext », « name (3).ext »…
+fn free_name(path: &Path) -> PathBuf {
+    if !path.exists() {
+        return path.into();
+    }
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let extension = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    (2..1000).map(|n| path.with_file_name(format!("{stem} ({n}){extension}"))).find(|p| !p.exists()).unwrap_or_else(|| path.into())
 }
 
 fn clip(mut text: String) -> String {
@@ -316,6 +401,104 @@ pub fn screenshot() -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::policy::{judge, Mode, Verdict};
+
+    const MODES: [Mode; 4] = [Mode::Plan, Mode::Ask, Mode::Auto, Mode::Bypass];
+
+    /// What each mode says about a job: Plan, Ask, Auto, No limits. `D` is a refusal.
+    fn verdicts(kind: &str, args: Value, home: &Path) -> String {
+        let job = Job::parse(kind, &args, home).unwrap_or_else(|e| panic!("{kind}: {e}"));
+        MODES
+            .iter()
+            .map(|mode| match judge(*mode, &job.action(), home) {
+                Verdict::Allow => 'A',
+                Verdict::Ask => '?',
+                Verdict::Deny(_) => 'D',
+            })
+            .collect()
+    }
+
+    /// A home with a document, a key and a download.
+    fn home() -> PathBuf {
+        let home = std::env::temp_dir().join(format!("pokko-nest-modes-{}", std::process::id())).canonicalize().unwrap_or_else(|_| {
+            let dir = std::env::temp_dir().join(format!("pokko-nest-modes-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            dir.canonicalize().unwrap()
+        });
+        for (file, content) in [("Documents/cv.pdf", "cv"), (".ssh/id_ed25519", "key"), (".env", "TOKEN=x")] {
+            std::fs::create_dir_all(home.join(file).parent().unwrap()).unwrap();
+            std::fs::write(home.join(file), content).unwrap();
+        }
+        home
+    }
+
+    #[test]
+    fn the_screen_as_text_follows_the_mode() {
+        let home = home();
+        assert_eq!(verdicts("screen_read", json!({}), &home), "AAAA", "reading the screen is looking");
+        assert_eq!(verdicts("click_text", json!({ "text": "Suivant" }), &home), "D??A", "a click can do anything");
+    }
+
+    #[test]
+    fn applications_follow_the_mode() {
+        let home = home();
+        assert_eq!(verdicts("app", json!({ "action": "list" }), &home), "AAAA");
+        assert_eq!(verdicts("app", json!({ "action": "open", "name": "firefox" }), &home), "D?AA");
+        assert_eq!(verdicts("app", json!({ "action": "focus", "name": "firefox" }), &home), "D?AA");
+        assert_eq!(verdicts("app", json!({ "action": "close", "name": "firefox" }), &home), "D??A");
+    }
+
+    #[test]
+    fn files_sent_to_the_conversation_follow_the_mode() {
+        let home = home();
+        assert_eq!(verdicts("file_get", json!({ "path": "~/Documents/cv.pdf" }), &home), "AAAA");
+        // Keys and passwords always ask, except with No limits.
+        assert_eq!(verdicts("file_get", json!({ "path": "~/.ssh/id_ed25519" }), &home), "???A");
+        assert_eq!(verdicts("file_get", json!({ "path": "~/.env" }), &home), "???A");
+        assert_eq!(verdicts("file_get", json!({ "path": "~/Documents/../.ssh/id_ed25519" }), &home), "???A");
+    }
+
+    #[test]
+    fn files_received_from_the_conversation_follow_the_mode() {
+        let home = home();
+        let file = |path: &str| json!({ "path": path, "base64": "Y3Y=" });
+        assert_eq!(verdicts("file_put", file("~/Documents/cv.pdf"), &home), "D?AA");
+        for secret in ["~/.ssh/authorized_keys", "~/.env", "~/.bashrc", "/etc/hosts"] {
+            assert_eq!(verdicts("file_put", file(secret), &home), "D??A", "{secret}");
+        }
+        assert!(Job::parse("file_put", &json!({ "path": "~/a", "base64": "%%%" }), &home).is_err());
+    }
+
+    #[test]
+    fn forms_and_uploads_follow_the_mode() {
+        let home = home();
+        // No page read: unknown fields ask in Auto.
+        assert_eq!(verdicts("web_fill", json!({ "fields": { "Ville": "Lyon" } }), &home), "D??A");
+        let cv = home.join("Documents/cv.pdf").to_string_lossy().to_string();
+        assert_eq!(verdicts("web_upload", json!({ "ref": 4, "path": cv }), &home), "D??A");
+        assert_eq!(verdicts("web_upload", json!({ "ref": 4, "path": "~/.ssh/id_ed25519" }), &home), "D??A");
+    }
+
+    #[test]
+    fn the_latest_download_is_found_without_a_path() {
+        let home = home();
+        if let Ok(Job::FileGet(path)) = Job::parse("file_get", &json!({}), &home) {
+            assert!(path.is_file());
+            assert!(!path.to_string_lossy().ends_with(".crdownload"));
+        }
+    }
+
+    #[test]
+    fn a_received_file_never_replaces_one() {
+        let dir = std::env::temp_dir().join(format!("pokko-nest-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("cv.pdf");
+        assert_eq!(free_name(&file), file);
+        std::fs::write(&file, "a").unwrap();
+        assert_eq!(free_name(&file), dir.join("cv (2).pdf"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn commands_run_with_their_quotes_and_accents() {

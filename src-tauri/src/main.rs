@@ -8,6 +8,7 @@ mod input;
 mod link;
 mod media;
 mod policy;
+mod screen;
 mod web;
 
 use config::Config;

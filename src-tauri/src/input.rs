@@ -11,7 +11,7 @@ pub enum Input {
 }
 
 // Linux button codes.
-const LEFT: i32 = 0x110;
+pub const LEFT: i32 = 0x110;
 const RIGHT: i32 = 0x111;
 const MIDDLE: i32 = 0x112;
 
