@@ -7,8 +7,10 @@ mod control;
 mod input;
 mod link;
 mod media;
+mod notify;
 mod policy;
 mod screen;
+mod tray;
 mod web;
 
 use config::Config;
@@ -45,11 +47,14 @@ impl Shared {
         self.0.lock().unwrap().config.clone()
     }
     pub fn update(&self, change: impl FnOnce(&mut Config)) {
-        let mut inner = self.0.lock().unwrap();
-        change(&mut inner.config);
-        if let Err(error) = inner.config.save() {
-            inner.error = format!("Réglages non enregistrés : {error}");
+        {
+            let mut inner = self.0.lock().unwrap();
+            change(&mut inner.config);
+            if let Err(error) = inner.config.save() {
+                inner.error = format!("Réglages non enregistrés : {error}");
+            }
         }
+        tray::refresh();
     }
     pub fn set_status(&self, status: &str, error: &str) {
         let mut inner = self.0.lock().unwrap();
@@ -222,6 +227,29 @@ fn set(window: WebviewWindow, shared: State<Shared>, mode: Option<Mode>, remote:
     Ok(())
 }
 
+/// The page tells the app its language, with its English words (none for French).
+#[tauri::command]
+fn language(window: WebviewWindow, words: std::collections::HashMap<String, String>) -> Result<(), String> {
+    guard(&window)?;
+    notify::set_words(words);
+    Ok(())
+}
+
+/// Start with the computer, hidden near the clock: read with `on` missing, changed otherwise.
+#[tauri::command]
+fn autostart(window: WebviewWindow, on: Option<bool>) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    guard(&window)?;
+    let launcher = window.app_handle().autolaunch();
+    match on {
+        Some(true) => launcher.enable(),
+        Some(false) => launcher.disable(),
+        None => Ok(()),
+    }
+    .map_err(|e| format!("Le lancement au démarrage n'a pas pu changer : {e}"))?;
+    launcher.is_enabled().map_err(|e| e.to_string())
+}
+
 /// Shows the Poks' browser, so the user can sign in there.
 #[tauri::command]
 async fn open_browser(window: WebviewWindow, shared: State<'_, Shared>) -> Result<(), String> {
@@ -290,7 +318,7 @@ async fn close_settings(window: WebviewWindow, shared: State<'_, Shared>) -> Res
 }
 
 /// The settings, in a window above the interface: the conversation stays where it is.
-fn show_settings(app: &AppHandle) -> tauri::Result<()> {
+pub fn show_settings(app: &AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window(SETTINGS) {
         return window.set_focus();
     }
@@ -307,7 +335,7 @@ fn show_settings(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn bring_to_front(app: &AppHandle) {
+pub fn bring_to_front(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let Some(window) = handle.get_webview_window("main") else { return };
@@ -321,6 +349,16 @@ fn bring_to_front(app: &AppHandle) {
     });
 }
 
+/// The only way to stop Nest: the Poks lose their access.
+pub fn quit(app: &AppHandle) {
+    web::shut();
+    tauri::async_runtime::block_on(control::stop());
+    app.exit(0);
+}
+
+/// Started with the computer: stay near the clock.
+const HIDDEN: &str = "--hidden";
+
 fn create_window(app: &AppHandle) -> tauri::Result<()> {
     let handle = app.clone();
     let shared = app.state::<Shared>().inner().clone();
@@ -329,6 +367,7 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
         .inner_size(1200.0, 800.0)
         .min_inner_size(400.0, 600.0)
         .center()
+        .visible(!std::env::args().any(|a| a == HIDDEN))
         .initialization_script(BRIDGE)
         // Lets files be dropped on the chat.
         .disable_drag_drop_handler()
@@ -358,8 +397,15 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
     let handle = app.clone();
     window.on_window_event(move |event| {
-        if let (WindowEvent::CloseRequested { .. }, Some(settings)) = (event, handle.get_webview_window(SETTINGS)) {
-            let _ = settings.close();
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            if let Some(settings) = handle.get_webview_window(SETTINGS) {
+                let _ = settings.close();
+            }
+            // Closing hides: the Poks keep their access. « Quit », near the clock, stops everything.
+            api.prevent_close();
+            if let Some(main) = handle.get_webview_window("main") {
+                let _ = main.hide();
+            }
         }
     });
     // The address of our page is only known once the window exists.
@@ -378,11 +424,20 @@ fn main() {
     let background = shared.clone();
     std::thread::spawn(move || link::listen(background));
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        // Started again: show the one already running.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| bring_to_front(app)))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::Builder::new().args([HIDDEN]).build())
         .manage(shared)
-        .invoke_handler(tauri::generate_handler![state, check_instance, connect, open_instance, set, set_control, open_browser, disconnect, close_settings])
+        .invoke_handler(tauri::generate_handler![state, check_instance, connect, open_instance, set, set_control, open_browser, disconnect, close_settings, language, autostart])
         .setup(|app| {
+            notify::start(app.handle());
             create_window(app.handle())?;
+            // Some desktops have no place for it (GNOME without an extension): the window still works.
+            if let Err(error) = tray::start(app.handle()) {
+                eprintln!("No tray icon: {error}");
+            }
             // Already connected: go straight to the web interface.
             let window = app.get_webview_window("main").expect("the window was just created");
             let shared = app.state::<Shared>().inner().clone();
@@ -394,8 +449,16 @@ fn main() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("Pokko Nest could not start");
+    app.run(|app, event| {
+        // macOS: a click on the icon in the Dock shows the hidden window.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = event {
+            bring_to_front(app);
+        }
+        let _ = (app, event);
+    });
 }
 
 #[cfg(test)]

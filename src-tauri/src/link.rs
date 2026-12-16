@@ -85,7 +85,11 @@ fn handle(shared: &Shared, job: &Value) -> Value {
     if job["check"] == true {
         let mut answer = match verdict {
             Verdict::Allow => json!({ "verdict": "allow" }),
-            Verdict::Ask => json!({ "verdict": "ask" }),
+            Verdict::Ask => {
+                // The user is asked in the conversation: tell them if they are not looking.
+                crate::notify::ask(&who, &parsed.summary());
+                json!({ "verdict": "ask" })
+            }
             Verdict::Deny(reason) => json!({ "verdict": "deny", "error": reason }),
         };
         // So the user sees what they are agreeing to.
@@ -110,6 +114,10 @@ fn handle(shared: &Shared, job: &Value) -> Value {
         }
     }
     let summary = parsed.summary();
+    // A captcha, a code: the Pok waits for the user in the browser.
+    if kind == "web_show" {
+        crate::notify::help(&who);
+    }
     let screen = matches!(parsed, Job::Screen);
     let mouse = matches!(parsed, Job::Input(_));
     // A click on a word brings its own picture.
