@@ -78,6 +78,9 @@ jobs:
           BUNDLES: ${{ matrix.bundles }}
           TARGET: ${{ matrix.target }}
           TAG: ${{ github.event.release.tag_name }}
+          # Signs what the app downloads to update itself (see src-tauri/src/update.rs).
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           # The release tag (v1.2.3) gives the version.
           echo '{}' > version.json
@@ -93,10 +96,21 @@ jobs:
           find src-tauri/target -path '*/release/bundle/*' -type f -name 'Pokko Nest*' \( -name '*.AppImage' -o -name '*.deb' -o -name '*-setup.exe' -o -name '*.dmg' \) > found
           cat found
           while read -r file; do cp "$file" "out/Pokko-Nest-$NAME.${file##*.}"; done < found
-          ls -l out
-          # Exactly one file for every kind that was asked for.
+          # What the app updates itself with, and its signature: the AppImage or the installer
+          # itself, the app in a .tar.gz on macOS.
           kinds="$(tr ',' '\n' <<< "$BUNDLES" | wc -l)"
-          [ "$(wc -l < found)" -eq "$kinds" ] && [ "$(ls out | wc -l)" -eq "$kinds" ]
+          case "$NAME" in
+            Linux-*) sig="$(find src-tauri/target -path '*/release/bundle/appimage/*.AppImage.sig')" ;;
+            Windows-*) sig="$(find src-tauri/target -path '*/release/bundle/nsis/*-setup.exe.sig')" ;;
+            macOS-*)
+              cp "$(find src-tauri/target -path '*/release/bundle/macos/*.app.tar.gz')" "out/Pokko-Nest-$NAME.app.tar.gz"
+              sig="$(find src-tauri/target -path '*/release/bundle/macos/*.app.tar.gz.sig')"; kinds=$((kinds + 1)) ;;
+          esac
+          [ "$(wc -l <<< "$sig")" -eq 1 ] && [ -s "$sig" ]
+          cp "$sig" "out/Pokko-Nest-$NAME.sig"
+          ls -l out
+          # Exactly one file for every kind that was asked for, plus the signature.
+          [ "$(wc -l < found)" -eq "$(tr ',' '\n' <<< "$BUNDLES" | wc -l)" ] && [ "$(ls out | wc -l)" -eq $((kinds + 1)) ]
 
       - uses: actions/upload-artifact@v7
         with:
@@ -117,6 +131,33 @@ jobs:
         with:
           path: out
           merge-multiple: true
+      # latest.json: where the app finds its next version. Every system gets the file it can install
+      # by itself, with the signature checked against the key inside the app.
+      - name: Update manifest
+        working-directory: out
+        env:
+          TAG: ${{ github.event.release.tag_name || 'v0.0.0' }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json, os, datetime
+          tag = os.environ["TAG"]
+          base = f"https://github.com/{os.environ['REPO']}/releases/download/{tag}/"
+          files = {
+              "linux-x86_64": "Linux-x86_64.AppImage", "linux-aarch64": "Linux-arm64.AppImage",
+              "windows-x86_64": "Windows-x86_64.exe", "windows-aarch64": "Windows-arm64.exe",
+              "darwin-aarch64": "macOS-universal.app.tar.gz", "darwin-x86_64": "macOS-universal.app.tar.gz",
+          }
+          platforms = {}
+          for key, file in files.items():
+              sig = "Pokko-Nest-" + file.split(".")[0] + ".sig"
+              if os.path.exists("Pokko-Nest-" + file) and os.path.exists(sig):
+                  platforms[key] = {"url": base + "Pokko-Nest-" + file, "signature": open(sig).read().strip()}
+          assert platforms, "nothing to update with"
+          manifest = {"version": tag.removeprefix("v"), "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "platforms": platforms}
+          json.dump(manifest, open("latest.json", "w"), indent=2)
+          print(json.dumps(manifest, indent=2))
+          PY
       - run: sha256sum * > SHA256SUMS && cat SHA256SUMS
         working-directory: out
       - if: github.event_name == 'release'

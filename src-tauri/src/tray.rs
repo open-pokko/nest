@@ -13,6 +13,7 @@ struct Items {
     open: MenuItem<Wry>,
     pause: MenuItem<Wry>,
     mode: MenuItem<Wry>,
+    update: MenuItem<Wry>,
     quit: MenuItem<Wry>,
 }
 
@@ -32,9 +33,10 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
     let pause = MenuItem::with_id(app, "pause", "Mettre en pause", true, None::<&str>)?;
     // Changing the mode stays in the settings, where No limits asks first.
     let mode = MenuItem::with_id(app, "mode", "Mode : Demander", true, None::<&str>)?;
+    let update = MenuItem::with_id(app, "update", "Rechercher une mise à jour", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quitter", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &PredefinedMenuItem::separator(app)?, &mode, &pause, &PredefinedMenuItem::separator(app)?, &quit])?;
-    *ITEMS.lock().unwrap_or_else(|p| p.into_inner()) = Some(Items { open, pause, mode, quit });
+    let menu = Menu::with_items(app, &[&open, &PredefinedMenuItem::separator(app)?, &mode, &pause, &PredefinedMenuItem::separator(app)?, &update, &quit])?;
+    *ITEMS.lock().unwrap_or_else(|p| p.into_inner()) = Some(Items { open, pause, mode, update, quit });
     TrayIconBuilder::with_id("nest")
         .icon(app.default_window_icon().cloned().ok_or(tauri::Error::InvalidIcon(std::io::Error::other("no icon")))?)
         .tooltip("Pokko Nest")
@@ -53,6 +55,10 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
                 let shared = app.state::<Shared>().inner().clone();
                 shared.update(|c| c.paused = !c.paused);
                 crate::link::announce(&shared);
+            }
+            "update" => {
+                let handle = app.clone();
+                std::thread::spawn(move || tauri::async_runtime::block_on(crate::update::check(&handle, true)));
             }
             "quit" => crate::quit(app),
             _ => {}
@@ -78,5 +84,10 @@ pub fn refresh() {
     let _ = items.pause.set_enabled(!config.token.is_empty());
     let mode = if config.paused { tr("En pause") } else { tr(mode_name(config.mode)) };
     let _ = items.mode.set_text(tr("Mode : {0}").replace("{0}", &mode));
+    let update = match crate::update::found() {
+        Some(version) => tr("Mettre à jour vers {0}").replace("{0}", &version),
+        None => tr("Rechercher une mise à jour"),
+    };
+    let _ = items.update.set_text(update);
     let _ = items.quit.set_text(tr("Quitter"));
 }

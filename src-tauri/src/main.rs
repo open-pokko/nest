@@ -12,6 +12,7 @@ mod policy;
 mod screen;
 mod tailnet;
 mod tray;
+mod update;
 mod web;
 
 use config::Config;
@@ -406,9 +407,14 @@ pub fn bring_to_front(app: &AppHandle) {
 
 /// The only way to stop Nest: the Poks lose their access.
 pub fn quit(app: &AppHandle) {
+    before_exit();
+    app.exit(0);
+}
+
+/// Before stopping or restarting: the browser and the control of the computer end with Nest.
+pub fn before_exit() {
     web::shut();
     tauri::async_runtime::block_on(control::stop());
-    app.exit(0);
 }
 
 /// Started with the computer: stay near the clock.
@@ -484,6 +490,8 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| bring_to_front(app)))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::Builder::new().args([HIDDEN]).build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .manage(shared)
         .invoke_handler(tauri::generate_handler![state, check_instance, tailnet_machines, connect, open_instance, set, set_control, open_browser, disconnect, close_settings, language, autostart])
         .setup(|app| {
@@ -493,6 +501,7 @@ fn main() {
             if let Err(error) = tray::start(app.handle()) {
                 eprintln!("No tray icon: {error}");
             }
+            update::start(app.handle());
             // Already connected: go straight to the web interface.
             let window = app.get_webview_window("main").expect("the window was just created");
             let shared = app.state::<Shared>().inner().clone();
