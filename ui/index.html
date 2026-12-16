@@ -98,6 +98,38 @@
   @keyframes burst { 0% { opacity: 1; transform: translate(0, 0) rotate(0); } 100% { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--r)); } }
   .leaving .pok-wrap { animation: away .5s cubic-bezier(.6, -.3, .7, .4) forwards; }
   @keyframes away { 40% { transform: scale(1.1, .88); } 100% { opacity: 0; transform: translateY(-60px) scale(.7); } }
+  /* The sprout sways now and then; the Pok of the splash opens its eyes. */
+  .sprout { transform-box: fill-box; transform-origin: 0% 100%; animation: sway 5s ease-in-out 1.2s infinite; }
+  @keyframes sway { 0%, 70%, 100% { transform: none; } 76% { transform: rotate(-14deg); } 84% { transform: rotate(9deg); } 92% { transform: rotate(-4deg); } }
+  #splash .eyes { animation: wake 1.4s ease-out .5s both, blink 4.6s 2s infinite; }
+  @keyframes wake { 0%, 30% { transform: scaleY(.1); } 45% { transform: scaleY(.5); } 55% { transform: scaleY(.15); } 100% { transform: scaleY(1); } }
+  /* Settings: the sections come in, a chosen mode answers, new activity slides in. */
+  #home:not([hidden]) .page > div > *, #home:not([hidden]) aside { animation: rise .5s var(--ease) both; }
+  #home .page > div > :nth-child(2) { animation-delay: .05s; } #home .page > div > :nth-child(3) { animation-delay: .1s; }
+  #home .page > div > :nth-child(4) { animation-delay: .15s; } #home .page > div > :nth-child(5) { animation-delay: .2s; } #home aside { animation-delay: .12s; }
+  .modes button { transition: background .18s, border-color .18s, transform .12s; }
+  .modes button[aria-pressed="true"] .check { animation: pop .35s cubic-bezier(.34, 1.56, .64, 1); }
+  .modes button[aria-pressed="true"] > svg:first-child { animation: nudge .45s var(--ease); }
+  @keyframes pop { from { transform: scale(0); } }
+  @keyframes nudge { 40% { transform: scale(1.25) rotate(-8deg); } }
+  .step .modes button { animation: rise .45s var(--ease) both; }
+  .step .modes button:nth-child(2) { animation-delay: .06s; } .step .modes button:nth-child(3) { animation-delay: .12s; } .step .modes button:nth-child(4) { animation-delay: .18s; }
+  input[role="switch"]:active::after { width: 22px; }
+  input[role="switch"]:checked:active::after { transform: translateX(10px); }
+  #log li.new { animation: slide .5s var(--ease) both; }
+  @keyframes slide { from { opacity: 0; transform: translateX(14px); background: var(--surface); } }
+  #pause svg { transition: transform .3s var(--ease); }
+  #pause:active svg { transform: scale(.7) rotate(-20deg); }
+  .badge { transition: opacity .3s, filter .3s; }
+  .paused .badge svg.i { opacity: .45; }
+  .paused .dot { animation: breathe 2s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity: .35; } }
+  .error:not(:empty) { animation: rise .3s var(--ease); }
+  dialog::backdrop { animation: fade .2s ease-out; }
+  dialog[open] { animation: zoom .28s cubic-bezier(.34, 1.4, .64, 1); }
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes zoom { from { opacity: 0; transform: scale(.92) translateY(6px); } }
+  .tailnet button:active { transform: scale(.94); }
   /* Already connected: the Pok wakes up while the web interface loads. */
   #splash { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: var(--bg); transition: opacity .35s; }
   #splash.gone { opacity: 0; pointer-events: none; }
@@ -165,7 +197,6 @@
   #log .none { flex-direction: column; align-items: center; gap: 8px; padding: 36px 24px; text-align: center; color: var(--faint); }
 
   dialog { margin: auto; width: min(400px, calc(100vw - 32px)); padding: 24px; border: 1px solid var(--line-2); border-radius: 24px; background: var(--surface); color: var(--text); box-shadow: 0 16px 40px rgb(0 0 0 / .5); }
-  dialog[open] { animation: rise .18s var(--ease); }
   dialog::backdrop { background: rgb(0 0 0 / .6); }
   dialog h3 { font-size: 17px; font-weight: 600; letter-spacing: -.015em; }
   dialog p { margin-top: 8px; color: var(--muted); text-wrap: pretty; }
@@ -193,7 +224,7 @@
 </svg>
 
 <div id="splash" hidden aria-live="polite">
-  <div class="pok-wrap"><svg class="pok" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 14c26 0 42 18 42 42 0 23-16 34-42 34S8 79 8 56c0-24 16-42 42-42Z" fill="#FF6B4A"/><path d="M50 15c0-8 5-12 12-12-1 8-5 12-12 12Z" fill="#FF6B4A"/><g class="face"><g class="eyes" fill="#161210"><ellipse cx="35" cy="50" rx="5" ry="8"/><ellipse cx="65" cy="50" rx="5" ry="8"/></g><path d="M42 66q8 8 16 0" fill="none" stroke="#161210" stroke-width="4.5" stroke-linecap="round"/></g></svg></div>
+  <div class="pok-wrap"><svg class="pok" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 14c26 0 42 18 42 42 0 23-16 34-42 34S8 79 8 56c0-24 16-42 42-42Z" fill="#FF6B4A"/><path class="sprout" d="M50 15c0-8 5-12 12-12-1 8-5 12-12 12Z" fill="#FF6B4A"/><g class="face"><g class="eyes" fill="#161210"><ellipse cx="35" cy="50" rx="5" ry="8"/><ellipse cx="65" cy="50" rx="5" ry="8"/></g><path d="M42 66q8 8 16 0" fill="none" stroke="#161210" stroke-width="4.5" stroke-linecap="round"/></g></svg></div>
   <p>Le nid se réveille</p>
 </div>
 
@@ -201,7 +232,7 @@
   <div class="progress" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 
   <section class="step" data-step="hello">
-    <div class="pok-wrap"><svg class="pok" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 14c26 0 42 18 42 42 0 23-16 34-42 34S8 79 8 56c0-24 16-42 42-42Z" fill="#FF6B4A"/><path d="M50 15c0-8 5-12 12-12-1 8-5 12-12 12Z" fill="#FF6B4A"/><g class="face"><g class="eyes" fill="#161210"><ellipse cx="35" cy="50" rx="5" ry="8"/><ellipse cx="65" cy="50" rx="5" ry="8"/></g><path d="M42 66q8 8 16 0" fill="none" stroke="#161210" stroke-width="4.5" stroke-linecap="round"/></g></svg></div>
+    <div class="pok-wrap"><svg class="pok" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 14c26 0 42 18 42 42 0 23-16 34-42 34S8 79 8 56c0-24 16-42 42-42Z" fill="#FF6B4A"/><path class="sprout" d="M50 15c0-8 5-12 12-12-1 8-5 12-12 12Z" fill="#FF6B4A"/><g class="face"><g class="eyes" fill="#161210"><ellipse cx="35" cy="50" rx="5" ry="8"/><ellipse cx="65" cy="50" rx="5" ry="8"/></g><path d="M42 66q8 8 16 0" fill="none" stroke="#161210" stroke-width="4.5" stroke-linecap="round"/></g></svg></div>
     <h1>Bienvenue au nid</h1>
     <p class="muted">Ici, tes Poks sortent du navigateur : ils peuvent travailler sur ton ordinateur, avec les limites que tu choisis.</p>
     <button class="main" data-go="address">C’est parti</button>
@@ -241,7 +272,7 @@
   </section>
 
   <section class="step" data-step="ready">
-    <div class="pok-wrap"><svg class="pok" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 14c26 0 42 18 42 42 0 23-16 34-42 34S8 79 8 56c0-24 16-42 42-42Z" fill="#FF6B4A"/><path d="M50 15c0-8 5-12 12-12-1 8-5 12-12 12Z" fill="#FF6B4A"/><path d="M28 51q7-8 14 0M58 51q7-8 14 0" fill="none" stroke="#161210" stroke-width="5" stroke-linecap="round"/><path d="M42 65q8 9 16 0" fill="none" stroke="#161210" stroke-width="4.5" stroke-linecap="round"/></svg></div>
+    <div class="pok-wrap"><svg class="pok" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 14c26 0 42 18 42 42 0 23-16 34-42 34S8 79 8 56c0-24 16-42 42-42Z" fill="#FF6B4A"/><path class="sprout" d="M50 15c0-8 5-12 12-12-1 8-5 12-12 12Z" fill="#FF6B4A"/><path d="M28 51q7-8 14 0M58 51q7-8 14 0" fill="none" stroke="#161210" stroke-width="5" stroke-linecap="round"/><path d="M42 65q8 9 16 0" fill="none" stroke="#161210" stroke-width="4.5" stroke-linecap="round"/></svg></div>
     <h1>Le nid est prêt</h1>
     <div class="hint card">
       <div class="item"><svg class="i"><use href="#i-notebook"/></svg><span class="grow"><b>Active l’ordinateur</b><span class="small">Dans le carnet de chaque Pok qui doit y travailler.</span></span></div>
@@ -318,6 +349,7 @@ const MODES = [
   ["bypass", t("Sans limite"), t("Ils font tout sans rien demander.")],
 ];
 let current = null, step = null, actionError = "", shownLog = "";
+const seen = new Set(); // activity lines already shown
 
 function icon(name, className = "") {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -402,7 +434,14 @@ function render() {
   $("home-error").textContent = t(actionError || s.error);
   // Only when it changed, so that a selection or a scroll survives the refresh.
   if (shownLog === (shownLog = JSON.stringify(s.log))) return;
-  $("log").replaceChildren(...(s.log.length ? s.log.map(entry) : [nothing()]));
+  const first = !seen.size;
+  const lines = s.log.map((line) => {
+    const li = entry(line), key = `${line.at}|${line.who}|${line.what}`;
+    if (!first && !seen.has(key)) li.classList.add("new");
+    seen.add(key);
+    return li;
+  });
+  $("log").replaceChildren(...(lines.length ? lines : [nothing()]));
 }
 
 function entry({ at, who, what, ok }) {
