@@ -46,10 +46,7 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
             "open" => crate::bring_to_front(app),
             "mode" => {
                 crate::bring_to_front(app);
-                let handle = app.clone();
-                let _ = app.run_on_main_thread(move || {
-                    let _ = crate::show_settings(&handle);
-                });
+                crate::open_settings(app);
             }
             "pause" => {
                 let shared = app.state::<Shared>().inner().clone();

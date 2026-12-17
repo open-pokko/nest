@@ -373,8 +373,18 @@ async fn close_settings(window: WebviewWindow, shared: State<'_, Shared>) -> Res
     Ok(())
 }
 
+/// Opens the settings from an event of a window or of the menu. Those run on the main thread, inside
+/// the web view's own callback on Windows: creating a window right there never finishes, and leaves
+/// a white window that cannot be closed. From another thread, the window is made by the event loop.
+pub fn open_settings(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _ = show_settings(&app);
+    });
+}
+
 /// The settings, in a window above the interface: the conversation stays where it is.
-pub fn show_settings(app: &AppHandle) -> tauri::Result<()> {
+fn show_settings(app: &AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window(SETTINGS) {
         return window.set_focus();
     }
@@ -449,10 +459,7 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
                 bring_to_front(&handle);
                 return false;
             }
-            let app = handle.clone();
-            let _ = handle.run_on_main_thread(move || {
-                let _ = show_settings(&app);
-            });
+            open_settings(&handle);
             false
         })
         .build()?;
