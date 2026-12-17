@@ -1,7 +1,7 @@
 //! Mouse and keyboard, through the desktop's "remote desktop" portal. The system itself asks the
 //! user for permission, shows that the screen is being controlled, and lets them stop it.
 
-use crate::input::{keysym, Input};
+use crate::input::Input;
 use base64::Engine;
 use std::sync::Mutex;
 
@@ -40,6 +40,7 @@ fn place(point: (f64, f64), seen: (u32, u32), screen: (i32, i32)) -> Result<(f64
 #[cfg(target_os = "linux")]
 mod portal {
     use super::*;
+    use crate::input::keysym;
     use ashpd::desktop::remote_desktop::{Axis, DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions};
     use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
     use ashpd::desktop::{PersistMode, Session};
@@ -161,7 +162,37 @@ mod portal {
 #[cfg(target_os = "linux")]
 pub use portal::{perform, start, stop};
 
-#[cfg(not(target_os = "linux"))]
+/// Windows asks nothing: the switch in the settings is the consent. It only remembers it is on.
+#[cfg(windows)]
+mod windows {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static ON: AtomicBool = AtomicBool::new(false);
+
+    pub async fn start(restore: &str) -> Result<String, String> {
+        ON.store(true, Ordering::Relaxed);
+        Ok(restore.into())
+    }
+
+    pub async fn stop() {
+        ON.store(false, Ordering::Relaxed);
+    }
+
+    pub async fn perform(input: &Input) -> Result<(), String> {
+        if !ON.load(Ordering::Relaxed) {
+            return Err("La souris et le clavier ne sont pas disponibles.".into());
+        }
+        let seen = SEEN.lock().unwrap().ok_or("Prends d'abord une capture d'écran.");
+        let screen = crate::win::screen();
+        crate::win::perform(input, |point| place(point, seen?, screen))
+    }
+}
+
+#[cfg(windows)]
+pub use windows::{perform, start, stop};
+
+#[cfg(not(any(target_os = "linux", windows)))]
 mod unsupported {
     use super::*;
     const SOON: &str = "La souris et le clavier ne sont pas encore disponibles sur ce système.";
@@ -174,7 +205,7 @@ mod unsupported {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub use unsupported::{perform, start, stop};
 
 #[cfg(test)]

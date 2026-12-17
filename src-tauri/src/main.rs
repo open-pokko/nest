@@ -14,6 +14,8 @@ mod tailnet;
 mod tray;
 mod update;
 mod web;
+#[cfg(windows)]
+mod win;
 
 use config::Config;
 use policy::Mode;

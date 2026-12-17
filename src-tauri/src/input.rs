@@ -12,8 +12,8 @@ pub enum Input {
 
 // Linux button codes.
 pub const LEFT: i32 = 0x110;
-const RIGHT: i32 = 0x111;
-const MIDDLE: i32 = 0x112;
+pub const RIGHT: i32 = 0x111;
+pub const MIDDLE: i32 = 0x112;
 
 /// X11 "keysym" of a character.
 pub fn keysym(c: char) -> i32 {

@@ -393,7 +393,12 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+pub fn screenshot() -> Result<Vec<u8>, String> {
+    crate::win::screenshot()
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 pub fn screenshot() -> Result<Vec<u8>, String> {
     Err("La capture d'écran n'est pas encore disponible sur ce système.".into())
 }
