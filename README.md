@@ -51,7 +51,7 @@ The apps are not signed yet, so your system warns you the first time. On Windows
 | Files between your computer and the conversation | ✅ | ✅ | ✅ |
 | The Poks' browser, filling forms and attaching files in one go | ✅ | ✅ | not yet |
 | Opening an application by its name | ✅ | ✅ | not yet |
-| Screenshots, mouse and keyboard | ✅ | not yet | not yet |
+| Screenshots, mouse and keyboard | ✅ | not yet | ✅ |
 | The screen read as text, clicking on a word (with [Tesseract](https://github.com/tesseract-ocr/tesseract)) | ✅ | not yet | not yet |
 | Icon near the clock, notifications, start with the computer | ✅ | ✅ | ✅ |
 
@@ -66,6 +66,8 @@ On GNOME, the icon near the clock needs the *AppIndicator* extension; without it
 4. Ask: *“What's in my Downloads folder?”*
 
 To change what your Poks may do here, use the laptop button at the bottom left, or press `Ctrl + ,`. The settings open in a small window above the conversation; `Esc` closes it.
+
+On Windows, turning on **Mouse and keyboard** is the only permission you give. Unlike Linux, Windows does not show a permission prompt. Only the main screen is used, and programs running as administrator stay out of reach.
 
 ## You set the limits
 
@@ -123,9 +125,9 @@ A Pok can hand you a file of your computer in the conversation (the last downloa
 
 ## Mouse and keyboard
 
-Switch on **Mouse and keyboard** and your system asks you to share a screen and allow remote control. From then on a Pok can take screenshots, click, type and scroll: ask it to look something up and watch it do it.
+On Linux, switch on **Mouse and keyboard** and your system asks you to share a screen and allow remote control. From then on a Pok can take screenshots, click, type and scroll: ask it to look something up and watch it do it.
 
-It goes through the desktop's official remote control portal, so your system shows when it is active and you can stop it from there, or with the switch.
+This goes through the desktop's official remote control portal, so your system shows when it is active and you can stop it from there, or with the switch.
 
 > [!WARNING]
 > **Your screenshots are sent to your AI provider**, with everything visible on them. And a Pok holding the mouse can do whatever you can, including clicking on permission buttons. Close what is private, stay in front of the screen, and turn the switch off when you're done.
@@ -170,7 +172,7 @@ Issues and pull requests are welcome: start with the [guide](https://github.com/
 ## Not yet
 
 - Mouse control with several monitors
-- The browser on Windows, screenshots and mouse on Windows and macOS
+- The browser on Windows, screenshots and mouse on macOS
 - The screen as text on macOS and Windows, and the list of open windows on Wayland (X11 needs `wmctrl`)
 - Opening an application by its name on Windows
 - Signed apps
