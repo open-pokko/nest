@@ -83,11 +83,41 @@ const SETTINGS_HOST: &str = "nest.pokko.invalid";
 const SETTINGS: &str = "settings";
 
 /// Runs in every page: tells the web interface it is inside Nest, and adds Ctrl+, for the settings.
+/// The web view does not open new tabs (a link with target="_blank", window.open) and would leave the
+/// interface for another site: those links go to the user's own browser instead.
 const BRIDGE: &str = r#"
 window.__POKKO_NEST__ = true;
 window.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === ",") { e.preventDefault(); location.href = "https://nest.pokko.invalid/settings"; }
 });
+(() => {
+  const outside = (href) => { location.href = "https://nest.pokko.invalid/open?url=" + encodeURIComponent(href); };
+  const address = (value) => { try { const url = new URL(String(value), location.href); return /^(https?|mailto):$/.test(url.protocol) ? url : null; } catch { return null; } };
+  const follow = (e) => {
+    if (e.defaultPrevented || (e.type === "click" && e.button !== 0) || (e.type === "auxclick" && e.button !== 1)) return;
+    const link = e.target instanceof Element ? e.target.closest("a[href]") : null;
+    if (!link || link.hasAttribute("download")) return;
+    const url = address(link.href);
+    if (!url || (link.target !== "_blank" && e.type === "click" && !e.ctrlKey && !e.metaKey && url.origin === location.origin)) return;
+    e.preventDefault();
+    outside(url.href);
+  };
+  document.addEventListener("click", follow);
+  document.addEventListener("auxclick", follow);
+  const original = window.open;
+  window.open = function (value, ...rest) {
+    // An empty tab filled in later (tab.location.href = …): the address goes to the browser when it comes.
+    if (!value || value === "about:blank") {
+      const later = { href: "", assign: (u) => outside(u), replace: (u) => outside(u) };
+      Object.defineProperty(later, "href", { set: (u) => outside(u), get: () => "" });
+      return { closed: false, opener: null, close() { this.closed = true; }, focus() {}, location: later };
+    }
+    const url = address(value);
+    if (!url) return original.call(window, value, ...rest);
+    outside(url.href);
+    return null;
+  };
+})();
 "#;
 
 /// Address of the app's own page, as the webview knows it.
@@ -455,6 +485,15 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
         .on_navigation(move |url| {
             if url.host_str() != Some(SETTINGS_HOST) {
                 return true;
+            }
+            // A link for the user's browser (see BRIDGE). Only web and mail addresses.
+            if url.path() == "/open" {
+                if let Some(target) = url.query_pairs().find(|(k, _)| k == "url").map(|(_, v)| v.into_owned()) {
+                    if Url::parse(&target).is_ok_and(|t| ["http", "https", "mailto"].contains(&t.scheme())) {
+                        let _ = actions::open_with_system(&target);
+                    }
+                }
+                return false;
             }
             // « Hey Akali » : la page demande à revenir devant. Elle reste où elle est.
             if url.path() == "/front" {

@@ -161,12 +161,7 @@ impl Job {
                 Ok(json!({ "output": "Fait." }))
             }
             Job::Open(target) => {
-                let mut opener = Command::new(if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "rundll32" } else { "xdg-open" });
-                if cfg!(windows) {
-                    opener.arg("url.dll,FileProtocolHandler");
-                }
-                let mut child = opener.arg(&target).spawn().map_err(|e| e.to_string())?;
-                std::thread::spawn(move || child.wait());
+                open_with_system(&target)?;
                 Ok(json!({ "output": format!("Ouvert : {target}") }))
             }
         }
@@ -513,4 +508,15 @@ mod tests {
         assert_eq!(done["code"], 0);
         assert_eq!(run("exit 3", &home).unwrap()["code"], 3);
     }
+}
+
+/// Opens a file or an address with what the system uses for it (the default browser for a link).
+pub fn open_with_system(target: &str) -> Result<(), String> {
+    let mut opener = Command::new(if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "rundll32" } else { "xdg-open" });
+    if cfg!(windows) {
+        opener.arg("url.dll,FileProtocolHandler");
+    }
+    let mut child = opener.arg(target).spawn().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
