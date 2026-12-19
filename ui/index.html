@@ -220,6 +220,9 @@
   dialog h3 { font-size: 17px; font-weight: 600; letter-spacing: -.015em; }
   dialog p { margin-top: 8px; color: var(--muted); text-wrap: pretty; }
   dialog div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
+  /* Another window is in front: what never ends stops moving, and the page costs nothing. */
+  .away #welcome::before, .away .dot, .away .dot::after, .away .pok :is(.face, .eyes, .sprout) { animation-play-state: paused; }
+  .away .step > .pok-wrap { animation-play-state: running, paused, paused; }
   @media (prefers-reduced-motion: reduce) { *, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
@@ -799,8 +802,14 @@ for (const button of document.querySelectorAll("[data-lang]")) {
     location.reload();
   });
 }
+const look = () => document.documentElement.classList.toggle("away", !document.hasFocus());
+addEventListener("focus", look);
+addEventListener("blur", look);
+look();
 refresh();
-setInterval(refresh, 1000);
+// Hidden near the clock: nobody to show it to.
+setInterval(() => document.hidden || refresh(), 1000);
+document.addEventListener("visibilitychange", () => document.hidden || refresh());
 </script>
 </body>
 </html>
