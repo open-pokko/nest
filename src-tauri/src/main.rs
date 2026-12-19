@@ -98,6 +98,8 @@ window.addEventListener("keydown", (e) => {
     const link = e.target instanceof Element ? e.target.closest("a[href]") : null;
     if (!link || link.hasAttribute("download")) return;
     const url = address(link.href);
+    // Our own addresses (the settings) are for the app, not for the browser.
+    if (url?.host === "nest.pokko.invalid") { e.preventDefault(); location.href = url.href; return; }
     if (!url || (link.target !== "_blank" && e.type === "click" && !e.ctrlKey && !e.metaKey && url.origin === location.origin)) return;
     e.preventDefault();
     outside(url.href);
