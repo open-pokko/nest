@@ -253,19 +253,43 @@ async fn check_instance(window: WebviewWindow, url: String) -> Result<String, St
 
 /// The full address of the Open-Pokko the user means, once it answered.
 fn find_instance(url: &str) -> Result<String, String> {
-    let url = full_tailnet_name(normalize(url)?);
-    match link::check(&url) {
-        Ok(()) => Ok(url),
-        // At home or on Tailscale, many instances only speak http: `https://work:3000` then fails, `http://` works.
-        Err(error) => {
-            let plain = url.replacen("https://", "http://", 1);
-            if plain != url && normalize(&plain).is_ok() && link::check(&plain).is_ok() {
-                Ok(plain)
-            } else {
-                Err(error)
-            }
+    // All at once: a machine that drops calls must not make each try wait for the one before.
+    let tries: Vec<_> = candidates(full_tailnet_name(normalize(url)?))
+        .into_iter()
+        .map(|url| std::thread::spawn(move || link::check(&url).map(|()| url)))
+        .collect();
+    let mut failed = None;
+    for one in tries {
+        match one.join().unwrap_or_else(|_| Err("Adresse invalide.".into())) {
+            Ok(url) => return Ok(url),
+            Err(error) => failed = failed.or(Some(error)),
         }
     }
+    Err(failed.unwrap_or_else(|| "Adresse invalide.".into()))
+}
+
+/// Where Open-Pokko may be, the most likely first. What was written always comes first when it names a
+/// port. On a private network people write just the machine: Open-Pokko is then behind Tailscale's
+/// https, which has no port, or on its usual port.
+fn candidates(url: String) -> Vec<String> {
+    let Ok(parsed) = Url::parse(&url) else { return vec![url] };
+    let Some(host) = parsed.host().filter(private) else { return vec![url] };
+    let plain = |scheme: &str, port: Option<u16>| format!("{scheme}://{host}{}", port.map_or(String::new(), |p| format!(":{p}")));
+    let tailnet = matches!(&host, url::Host::Domain(name) if name.ends_with(".ts.net"));
+    let mut all = match parsed.port() {
+        Some(port) => {
+            let other = if parsed.scheme() == "https" { "http" } else { "https" };
+            vec![url.clone(), plain(other, Some(port))]
+        }
+        None if tailnet => vec![plain("https", None), plain("http", Some(3000)), plain("http", None)],
+        None => vec![url.clone(), plain("http", Some(3000)), plain("http", None), plain("https", None)],
+    };
+    if tailnet {
+        all.push(plain("https", None));
+    }
+    let mut seen = HashSet::new();
+    all.retain(|u| seen.insert(u.clone()));
+    all
 }
 
 /// The machines of the user's Tailscale, suggested under the address.
@@ -723,6 +747,19 @@ mod tests {
         for clear in ["http://pokko.example.com", "http://100.128.0.1", "http://8.8.8.8:3000", "http://[2001:db8::1]"] {
             assert!(normalize(clear).is_err(), "{clear}");
         }
+    }
+
+    #[test]
+    fn open_pokko_is_found_from_the_name_of_its_machine() {
+        let tries = |url: &str| candidates(normalize(url).unwrap());
+        // Behind Tailscale's https, whatever port was guessed.
+        assert_eq!(tries("pokko.tail1234.ts.net")[0], "https://pokko.tail1234.ts.net");
+        assert_eq!(tries("pokko.tail1234.ts.net:7531"), ["http://pokko.tail1234.ts.net:7531", "https://pokko.tail1234.ts.net:7531", "https://pokko.tail1234.ts.net"]);
+        assert!(tries("192.168.1.5").contains(&"http://192.168.1.5:3000".to_string()));
+        assert!(tries("https://work:7531").contains(&"http://work:7531".to_string()));
+        // Never anything else than what was written on the internet.
+        assert_eq!(tries("pokko.example.com"), ["https://pokko.example.com"]);
+        assert_eq!(tries("https://pokko.example.com:8443"), ["https://pokko.example.com:8443"]);
     }
 
     #[test]

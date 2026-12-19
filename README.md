@@ -60,7 +60,7 @@ On GNOME, the icon near the clock needs the *AppIndicator* extension; without it
 ### First steps
 
 1. Enter the address of your Open-Pokko, sign in, choose a permission mode.
-   Over the internet the address must be in https. At home and on [Tailscale](https://tailscale.com) http is fine (Tailscale encrypts everything between your machines): write `work:3000`, and the machines of your Tailscale are suggested under the field.
+   Over the internet the address must be in https. At home and on [Tailscale](https://tailscale.com) http is fine (Tailscale encrypts everything between your machines): write just the name of the machine, like `work`, and Nest finds Open-Pokko on it (add the port if it isn't the usual one: `work:7531`). The machines of your Tailscale are suggested under the field.
 2. The interface opens in the same window, already signed in.
 3. In a Pok's notebook, switch **Computer** on.
 4. Ask: *“What's in my Downloads folder?”*

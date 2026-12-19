@@ -646,12 +646,9 @@ async function suggestTailnet() {
     button.textContent = name;
     button.style.animationDelay = `${i * 50}ms`;
     button.addEventListener("click", () => {
-      // Keeps the port already written, otherwise the usual one, ready to be typed over.
-      const port = $("url").value.match(/:(\d+)/)?.[1] ?? "3000";
-      const input = $("url");
-      input.value = `${name}:${port}`;
-      input.focus();
-      input.setSelectionRange(name.length + 1, input.value.length);
+      // Just the machine: the app looks for Open-Pokko on it.
+      $("url").value = name;
+      $("url").focus();
     });
     box.append(button);
   });
