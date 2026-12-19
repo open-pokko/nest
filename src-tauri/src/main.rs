@@ -171,7 +171,7 @@ fn state(window: WebviewWindow, shared: State<Shared>) -> Result<Value, String> 
     let places: Vec<Value> = c.places.iter().map(|p| {
         let (status, error) = inner.status.get(&p.id).cloned().unwrap_or_default();
         // The token stays here.
-        json!({ "id": p.id, "url": p.url, "host": p.host(), "connected": !p.token.is_empty(), "name": p.name, "mode": p.mode, "remote": p.remote, "control": p.control, "web": p.web, "status": status, "error": error })
+        json!({ "id": p.id, "url": p.url, "host": p.host(), "connected": !p.token.is_empty(), "name": p.name, "mode": p.mode, "remote": p.remote, "control": p.control, "web": p.web, "paused": p.paused, "status": status, "error": error })
     }).collect();
     Ok(json!({
         "connected": c.connected(), "places": places, "active": c.shown().map(|p| p.id), "paused": c.paused,
@@ -376,6 +376,7 @@ async fn move_instance(window: WebviewWindow, shared: State<'_, Shared>, id: u64
     Ok(())
 }
 
+/// Pauses or resumes all of them.
 #[tauri::command]
 fn pause(window: WebviewWindow, shared: State<Shared>, on: bool) -> Result<(), String> {
     guard(&window)?;
@@ -386,7 +387,7 @@ fn pause(window: WebviewWindow, shared: State<Shared>, on: bool) -> Result<(), S
 
 /// What the Poks of one instance may do here.
 #[tauri::command]
-async fn set(window: WebviewWindow, shared: State<'_, Shared>, id: u64, mode: Option<Mode>, remote: Option<bool>, web: Option<bool>) -> Result<(), String> {
+async fn set(window: WebviewWindow, shared: State<'_, Shared>, id: u64, mode: Option<Mode>, remote: Option<bool>, web: Option<bool>, paused: Option<bool>) -> Result<(), String> {
     guard(&window)?;
     if web == Some(true) && cfg!(windows) {
         return Err("Le navigateur n'est pas encore disponible sous Windows.".into());
@@ -399,6 +400,7 @@ async fn set(window: WebviewWindow, shared: State<'_, Shared>, id: u64, mode: Op
         p.mode = mode.unwrap_or(p.mode);
         p.remote = remote.unwrap_or(p.remote);
         p.web = web.unwrap_or(p.web);
+        p.paused = paused.unwrap_or(p.paused);
     });
     link::announce(&shared);
     if web == Some(false) {

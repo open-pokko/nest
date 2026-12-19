@@ -92,6 +92,7 @@ const EN = {
   "Reconnexion…": "Reconnecting…",
   "Reprendre": "Resume",
   "Mettre en pause": "Pause",
+  "Tout mettre en pause": "Pause all",
   "Rien pour l’instant. Chaque action de tes Poks s’affichera ici.": "Nothing yet. Everything your Poks do will show up here.",
   "Se déconnecter de {0} ?": "Disconnect from {0}?",
   "Ses Poks ne pourront plus travailler sur cet ordinateur. Il faudra te reconnecter pour revenir.": "Its Poks will no longer be able to work on this computer. You will have to sign in again to come back.",

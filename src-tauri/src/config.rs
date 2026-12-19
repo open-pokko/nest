@@ -22,6 +22,8 @@ pub struct Place {
     pub control: bool,
     /// Poks may drive a browser window of their own.
     pub web: bool,
+    /// Nothing runs for this one, the others carry on.
+    pub paused: bool,
 }
 
 impl Place {
@@ -37,7 +39,7 @@ pub struct Config {
     pub places: Vec<Place>,
     /// The one shown in the window. All of them stay connected.
     pub active: u64,
-    /// Nothing runs while paused, for any of them.
+    /// Nothing runs while paused, for any of them. Each one also has its own pause.
     pub paused: bool,
     /// Lets the system give the control back without asking again.
     pub restore: String,
@@ -99,7 +101,8 @@ impl Config {
             let place: Place = serde_json::from_value(json).ok()?;
             if !place.url.is_empty() {
                 config.active = 1;
-                config.places.push(Place { id: 1, ..place });
+                // Its pause was the one for everything, kept above.
+                config.places.push(Place { id: 1, paused: false, ..place });
             }
         }
         Some(config)
@@ -133,7 +136,7 @@ mod tests {
         let place = config.shown().unwrap();
         assert_eq!((place.url.as_str(), place.token.as_str(), place.name.as_str()), ("http://work:7531", "abc", "PC"));
         assert!(place.mode == Mode::Auto && place.remote && place.control && place.web);
-        assert!(config.paused && config.restore == "r" && config.connected());
+        assert!(config.paused && !place.paused && config.restore == "r" && config.connected());
         // Written again, they read the same.
         let again = Config::read(&serde_json::to_vec(&config).unwrap()).unwrap();
         assert_eq!((again.places.len(), again.active, again.shown().unwrap().token.as_str()), (1, 1, "abc"));

@@ -58,7 +58,7 @@ fn handle(shared: &Shared, id: u64, job: &Value) -> Value {
         Ok(parsed) => parsed,
         Err(error) => return json!({ "error": error }),
     };
-    if all.paused {
+    if all.paused || config.paused {
         return json!({ "error": "L'ordinateur est en pause." });
     }
     // Commands typed on the web need their own switch.
@@ -163,6 +163,7 @@ pub fn features() -> Vec<&'static str> {
 }
 
 fn describe(place: &Place, paused: bool, hello: bool) -> Value {
+    let paused = paused || place.paused;
     json!({ "mode": place.mode, "remote": place.remote, "paused": paused, "control": place.control && !paused, "web": place.web && !paused, "hello": hello, "features": features() })
 }
 
@@ -259,9 +260,14 @@ mod tests {
             assert_eq!(handle(&shared, careful, &job)["verdict"], "ask", "{kind}");
             assert_eq!(handle(&shared, open, &job)["verdict"], "allow", "{kind}");
         }
-        // Pausing stops all of them, and an instance that left gets nothing.
-        shared.0.lock().unwrap().config.paused = true;
+        // One paused: the other carries on.
         let look = json!({ "kind": "app", "args": { "action": "list" }, "check": true });
+        shared.0.lock().unwrap().config.place_mut(open).unwrap().paused = true;
+        assert!(handle(&shared, open, &look)["error"].as_str().unwrap().contains("pause"));
+        assert_eq!(handle(&shared, careful, &look)["verdict"], "allow");
+        shared.0.lock().unwrap().config.place_mut(open).unwrap().paused = false;
+        // Pausing everything stops all of them, and an instance that left gets nothing.
+        shared.0.lock().unwrap().config.paused = true;
         assert!(handle(&shared, open, &look)["error"].as_str().unwrap().contains("pause"));
         shared.0.lock().unwrap().config.paused = false;
         shared.0.lock().unwrap().config.leave(open);

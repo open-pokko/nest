@@ -460,10 +460,10 @@ function render() {
     document.querySelectorAll(".progress i").forEach((dot, i) => dot.classList.toggle("on", i < done));
     return;
   }
-  const online = s.places.filter((one) => one.status === "online").length, many = s.places.length > 1;
-  $("status").className = `machine ${s.paused ? "paused" : online ? "online" : "offline"}`;
+  const resting = s.places.every((one) => !one.connected || one.paused), online = s.places.filter((one) => one.status === "online" && !one.paused).length, many = s.places.length > 1;
+  $("status").className = `machine ${s.paused || resting ? "paused" : online ? "online" : "offline"}`;
   $("computer").textContent = p.name;
-  $("where").textContent = s.paused ? t("En pause, plus rien ne s’exécute") : !online ? t("Reconnexion…") : many ? t(`Connecté à ${online} Open-Pokko sur ${s.places.length}`) : t("Connecté");
+  $("where").textContent = s.paused || resting ? t("En pause, plus rien ne s’exécute") : !online ? t("Reconnexion…") : many ? t(`Connecté à ${online} Open-Pokko sur ${s.places.length}`) : t("Connecté");
   // Several: say whose Poks these settings are for.
   $("may").textContent = many ? t(`Ce que les Poks de ${p.host} peuvent faire ici`) : t("Ce que tes Poks peuvent faire ici");
   $("lend").textContent = t("Ce que tu leur prêtes");
@@ -472,7 +472,7 @@ function render() {
   $("accounts").hidden = !p.web;
   $("remote").checked = p.remote;
   $("pause").querySelector("use").setAttribute("href", s.paused ? "#i-play" : "#i-pause");
-  $("pause").querySelector("span").textContent = s.paused ? t("Reprendre") : t("Mettre en pause");
+  $("pause").querySelector("span").textContent = s.paused ? t("Reprendre") : many ? t("Tout mettre en pause") : t("Mettre en pause");
   $("home-error").textContent = t(actionError || s.error);
   renderPlaces(p);
   // Only when it changed, so that a selection or a scroll survives the refresh.
@@ -499,7 +499,7 @@ function renderPlaces(p) {
 
 function placeRow(one, open) {
   const row = document.createElement("div"), head = document.createElement("button"), light = document.createElement("span"), text = document.createElement("span"), name = document.createElement("b"), detail = document.createElement("span");
-  row.className = `place ${!one.connected ? "off" : current.paused ? "paused" : one.status}`;
+  row.className = `place ${!one.connected ? "off" : current.paused || one.paused ? "paused" : one.status}`;
   head.type = "button";
   head.dataset.key = one.id;
   head.setAttribute("aria-pressed", open);
@@ -507,7 +507,7 @@ function placeRow(one, open) {
   text.className = "grow";
   name.textContent = one.host;
   detail.className = "small";
-  detail.textContent = !one.connected ? t("Déconnecté") : current.paused ? t("En pause") : one.status === "online" ? t("Connecté") : t("Reconnexion…");
+  detail.textContent = !one.connected ? t("Déconnecté") : current.paused || one.paused ? t("En pause") : one.status === "online" ? t("Connecté") : t("Reconnexion…");
   text.append(name, detail);
   head.append(light, text);
   if (one.id === current.active && current.dialog && current.places.length > 1) {
@@ -541,6 +541,8 @@ function placeRow(one, open) {
   }
   if (!one.connected) action("login", "Se reconnecter", () => signIn(one.url));
   else if (one.id !== current.active) action("open", "Ouvrir", (button) => show(one.id, button));
+  // Its own pause. While everything is paused, the button at the top decides. Alone, that one is enough.
+  if (one.connected && !current.paused && (one.paused || current.places.length > 1)) action("pause", one.paused ? "Reprendre" : "Mettre en pause", () => change({ paused: !one.paused }));
   if (one.connected) action("move", "Changer l’adresse", () => move(one));
   action("leave", one.connected ? "Déconnecter" : "Retirer", () => leave(one));
   row.append(actions);
