@@ -2730,7 +2730,7 @@ dependencies = [
 
 [[package]]
 name = "pokko-nest"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "ashpd",
  "base64 0.23.1",
