@@ -3,7 +3,8 @@
 use crate::policy::Mode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 /// One Open-Pokko this computer is connected to, with what its Poks may do here.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -109,20 +110,34 @@ impl Config {
     }
 
     pub fn load() -> Config {
-        std::fs::read(file()).ok().and_then(|b| Config::read(&b)).unwrap_or_default()
+        let Ok(bytes) = std::fs::read(file()) else { return Config::default() };
+        Config::read(&bytes).unwrap_or_else(|| {
+            // Unreadable: kept aside, since the next change would write over it.
+            let _ = std::fs::rename(file(), file().with_extension("broken"));
+            Config::default()
+        })
     }
 
     pub fn save(&self) -> Result<(), String> {
         let path = file();
         std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-        std::fs::write(&path, serde_json::to_vec_pretty(self).unwrap()).map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
-        }
-        Ok(())
+        replace(&path, &serde_json::to_vec_pretty(self).unwrap()).map_err(|e| e.to_string())
     }
+}
+
+/// Writes beside the file, then puts it in its place: a crash or a full disk never leaves half of the
+/// settings, and the tokens in them are never readable by others, not even for a moment.
+fn replace(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    let new = path.with_extension("new");
+    let _ = std::fs::remove_file(&new);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut out = options.open(&new)?;
+    out.write_all(content)?;
+    out.sync_all()?;
+    std::fs::rename(&new, path)
 }
 
 #[cfg(test)]
@@ -141,6 +156,22 @@ mod tests {
         let again = Config::read(&serde_json::to_vec(&config).unwrap()).unwrap();
         assert_eq!((again.places.len(), again.active, again.shown().unwrap().token.as_str()), (1, 1, "abc"));
         assert!(Config::read(b"{}").unwrap().places.is_empty());
+    }
+
+    #[test]
+    fn settings_are_replaced_whole_and_stay_private() {
+        let dir = std::env::temp_dir().join(format!("nest-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        std::fs::write(&path, "older, readable by all").unwrap();
+        // Left by a crash in the middle of a write.
+        std::fs::write(dir.join("config.new"), "half").unwrap();
+        replace(&path, b"{}").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"{}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&path).unwrap().permissions()) & 0o777, 0o600);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
