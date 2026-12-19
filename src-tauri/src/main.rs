@@ -23,7 +23,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
@@ -64,15 +64,23 @@ impl Shared {
             }
         }
         tray::refresh();
+        link::listen(self);
     }
+    /// `place` as it was when the server was asked: a late answer for an old address or an old token, or
+    /// for an instance that left, says nothing about the one here now.
     pub fn set_status(&self, place: &Place, status: &str, error: &str) {
-        self.0.lock().unwrap().status.insert(place.id, (status.into(), error.into()));
+        let mut inner = self.0.lock().unwrap();
+        if inner.config.place(place.id).is_some_and(|p| p.url == place.url && (p.token == place.token || p.token.is_empty())) {
+            inner.status.insert(place.id, (status.into(), error.into()));
+        }
     }
-    /// The connected instances nobody follows yet. The caller must follow them.
+    /// The connected instances nobody follows yet, without what was said of them before. The caller must
+    /// follow them.
     pub fn to_start(&self) -> Vec<u64> {
         let mut inner = self.0.lock().unwrap();
         let ids: Vec<u64> = inner.config.places.iter().filter(|p| !p.token.is_empty() && !inner.followed.contains(&p.id)).map(|p| p.id).collect();
         inner.followed.extend(&ids);
+        inner.status.retain(|id, _| !ids.contains(id));
         ids
     }
     /// The instance as it is now, and whether all is paused. `None`: disconnected, stop following it.
@@ -180,7 +188,13 @@ fn state(window: WebviewWindow, shared: State<Shared>) -> Result<Value, String> 
     }))
 }
 
-fn hostname() -> String {
+/// Asked once: on macOS it starts a program, and the settings ask for it every second.
+fn hostname() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(read_hostname)
+}
+
+fn read_hostname() -> String {
     let name = if cfg!(windows) {
         std::env::var("COMPUTERNAME").ok()
     } else if cfg!(target_os = "macos") {
@@ -253,14 +267,40 @@ async fn check_instance(window: WebviewWindow, url: String) -> Result<String, St
 
 /// The full address of the Open-Pokko the user means, once it answered.
 fn find_instance(url: &str) -> Result<String, String> {
-    // All at once: a machine that drops calls must not make each try wait for the one before.
-    let tries: Vec<_> = candidates(full_tailnet_name(normalize(url)?))
-        .into_iter()
-        .map(|url| std::thread::spawn(move || link::check(&url).map(|()| url)))
-        .collect();
+    first(candidates(full_tailnet_name(normalize(url)?)), Duration::from_secs(2), link::check)
+}
+
+/// Tries them all at once, and gives the most likely one that answers. Once one did, those before it in
+/// the list only have `grace` left: a machine that drops calls (a firewall) must not hold the answer for
+/// the 15 seconds a call may take.
+fn first(urls: Vec<String>, grace: Duration, check: fn(&str) -> Result<(), String>) -> Result<String, String> {
+    let (send, answers) = std::sync::mpsc::channel();
+    let mut results = vec![None; urls.len()];
+    for (n, url) in urls.into_iter().enumerate() {
+        let send = send.clone();
+        std::thread::spawn(move || send.send((n, check(&url).map(|()| url))));
+    }
+    drop(send);
+    let mut end: Option<Instant> = None;
+    loop {
+        // Everything before it failed: nothing better can come.
+        let settled = results.iter().take_while(|r| matches!(r, Some(Err(_)))).count();
+        if settled == results.len() || matches!(results[settled], Some(Ok(_))) {
+            break;
+        }
+        let answer = match end {
+            None => answers.recv().ok(),
+            Some(end) => answers.recv_timeout(end.saturating_duration_since(Instant::now())).ok(),
+        };
+        let Some((n, result)) = answer else { break };
+        if result.is_ok() && end.is_none() {
+            end = Some(Instant::now() + grace);
+        }
+        results[n] = Some(result);
+    }
     let mut failed = None;
-    for one in tries {
-        match one.join().unwrap_or_else(|_| Err("Adresse invalide.".into())) {
+    for result in results.into_iter().flatten() {
+        match result {
             Ok(url) => return Ok(url),
             Err(error) => failed = failed.or(Some(error)),
         }
@@ -304,13 +344,12 @@ async fn tailnet_machines(window: WebviewWindow) -> Result<Vec<String>, String> 
 async fn connect(window: WebviewWindow, shared: State<'_, Shared>, url: String, email: String, password: String, name: String) -> Result<u64, String> {
     guard(&window)?;
     let url = normalize(&url)?;
-    let name = if name.trim().is_empty() { hostname() } else { name.trim().to_string() };
+    let name = if name.trim().is_empty() { hostname().to_string() } else { name.trim().to_string() };
     let body = json!({ "email": email, "password": password, "name": name, "platform": std::env::consts::OS });
     let answer = link::post(&url, "/api/nest/pair", None, body, 20).map_err(|e| e.1)?;
     let token = answer["token"].as_str().ok_or("Réponse inattendue du serveur. Est-il à jour ?")?.to_string();
     let (mut id, mut old) = (0, String::new());
     shared.update(|c| (id, old) = c.join(url.clone(), token, name));
-    shared.0.lock().unwrap().status.remove(&id);
     // Signed in again at the same address: this computer must not be there twice.
     if !old.is_empty() {
         let _ = link::post(&url, "/api/nest/leave", Some(&old), json!({}), 10);
@@ -680,8 +719,7 @@ fn main() {
     media::allow_raising_the_window();
     let shared = Shared::default();
     shared.0.lock().unwrap().config = Config::load();
-    let background = shared.clone();
-    std::thread::spawn(move || link::listen(background));
+    link::listen(&shared);
 
     let app = tauri::Builder::default()
         // Started again: show the one already running.
@@ -760,6 +798,28 @@ mod tests {
         // Never anything else than what was written on the internet.
         assert_eq!(tries("pokko.example.com"), ["https://pokko.example.com"]);
         assert_eq!(tries("https://pokko.example.com:8443"), ["https://pokko.example.com:8443"]);
+    }
+
+    #[test]
+    fn a_machine_that_drops_calls_does_not_hold_the_answer() {
+        let check = |url: &str| {
+            let (wait, good) = url.split_once(' ').unwrap();
+            std::thread::sleep(Duration::from_millis(wait.parse().unwrap()));
+            if good == "yes" { Ok(()) } else { Err(url.to_string()) }
+        };
+        let of = |urls: &[&str]| {
+            let start = Instant::now();
+            let found = first(urls.iter().map(|u| u.to_string()).collect(), Duration::from_millis(200), check);
+            (found, start.elapsed().as_millis())
+        };
+        // The preferred one is a little slower: still chosen.
+        assert_eq!(of(&["100 yes", "0 yes"]).0.unwrap(), "100 yes");
+        // It never answers: the other one is given after the grace, not after the whole wait.
+        let (found, took) = of(&["2000 no", "0 yes"]);
+        assert!(found.unwrap() == "0 yes" && (190..1500).contains(&took), "{took} ms");
+        // Refused at once: no wait at all. Nobody: the first reason.
+        assert!(of(&["0 no", "10 yes", "2000 yes"]).1 < 190);
+        assert_eq!(of(&["50 no", "0 no"]).0.unwrap_err(), "50 no");
     }
 
     #[test]

@@ -8,20 +8,18 @@ use crate::policy::{judge, Verdict};
 use crate::screen::Screen;
 use crate::Shared;
 use serde_json::{json, Value};
+use std::sync::LazyLock;
 use std::time::Duration;
 
-pub fn agent(timeout: u64) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(timeout)))
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .build()
-        .into()
-}
+/// One for all requests: it keeps the connections open, so a new request does not shake hands again.
+/// Node closes a quiet connection after 5 seconds; we drop it before.
+static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+    ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).max_idle_age(Duration::from_secs(3)).build().into()
+});
 
 /// Is there really an Open-Pokko at this address?
 pub fn check(url: &str) -> Result<(), String> {
-    let mut response = agent(15).get(&format!("{url}/api/setup")).call().map_err(|e| format!("Personne ne répond à cette adresse ({e})."))?;
+    let mut response = AGENT.get(&format!("{url}/api/setup")).config().timeout_global(Some(Duration::from_secs(15))).build().call().map_err(|e| format!("Personne ne répond à cette adresse ({e})."))?;
     let json: Result<Value, _> = response.body_mut().read_json();
     match (response.status().is_success(), json) {
         (true, Ok(Value::Object(_))) => Ok(()),
@@ -31,7 +29,7 @@ pub fn check(url: &str) -> Result<(), String> {
 
 /// A POST to the instance. Errors come back as readable sentences.
 pub fn post(url: &str, path: &str, token: Option<&str>, body: Value, timeout: u64) -> Result<Value, (u16, String)> {
-    let mut request = agent(timeout).post(&format!("{url}{path}"));
+    let mut request = AGENT.post(&format!("{url}{path}")).config().timeout_global(Some(Duration::from_secs(timeout))).build();
     if let Some(token) = token {
         request = request.header("Authorization", &format!("Bearer {token}"));
     }
@@ -182,15 +180,12 @@ pub fn knows(place: &Place, paused: bool) -> Result<(), (u16, String)> {
     post(&place.url, "/api/nest/poll", Some(&place.token), describe(place, paused, true), 15).map(|_| ())
 }
 
-/// Runs for as long as the app is open: one thread per instance, so that a server that is down never
-/// holds the others back.
-pub fn listen(shared: Shared) {
-    loop {
-        for id in shared.to_start() {
-            let shared = shared.clone();
-            std::thread::spawn(move || follow(&shared, id));
-        }
-        std::thread::sleep(Duration::from_millis(500));
+/// Follows the connected instances nobody follows yet: one thread each, so that a server that is down
+/// never holds the others back. Called at the start and after every change of the settings.
+pub fn listen(shared: &Shared) {
+    for id in shared.to_start() {
+        let shared = shared.clone();
+        std::thread::spawn(move || follow(&shared, id));
     }
 }
 
@@ -214,7 +209,11 @@ fn follow(shared: &Shared, id: u64) {
                         // The address may have changed meanwhile; the instance is the same.
                         let place = shared.config().place(id).cloned().unwrap_or(place);
                         let body = json!({ "id": job["id"], "result": result });
-                        let _ = post(&place.url, "/api/nest/result", Some(&place.token), body, 60);
+                        // The Pok is waiting for it: one more try if the network failed.
+                        if let Err((0, _)) = post(&place.url, "/api/nest/result", Some(&place.token), body.clone(), 60) {
+                            std::thread::sleep(Duration::from_secs(2));
+                            let _ = post(&place.url, "/api/nest/result", Some(&place.token), body, 60);
+                        }
                     });
                 }
             }
@@ -273,6 +272,31 @@ mod tests {
         shared.0.lock().unwrap().config.leave(open);
         assert!(handle(&shared, open, &look)["error"].is_string());
         assert_eq!(handle(&shared, careful, &look)["verdict"], "allow");
+    }
+
+    #[test]
+    fn a_late_answer_says_nothing_about_a_new_sign_in() {
+        let (shared, id, _) = two();
+        let status = || shared.0.lock().unwrap().status.get(&id).map(|s| s.0.clone());
+        let before = shared.config().place(id).cloned().unwrap();
+        shared.set_status(&before, "online", "");
+        // Signed in again while the old token was still waiting for its answer: "removed".
+        shared.0.lock().unwrap().config.join(before.url.clone(), "new".into(), "PC".into());
+        shared.set_status(&before, "off", "removed");
+        assert_eq!(status().as_deref(), Some("online"));
+        // Really removed: the token is forgotten first, then it is said.
+        let now = shared.config().place(id).cloned().unwrap();
+        shared.0.lock().unwrap().config.place_mut(id).unwrap().token.clear();
+        shared.set_status(&now, "off", "removed");
+        assert_eq!(status().as_deref(), Some("off"));
+        // Moved, or gone: the old address has nothing left to say.
+        shared.0.lock().unwrap().config.place_mut(id).unwrap().url = "http://127.0.0.1:9".into();
+        shared.set_status(&now, "offline", "down");
+        assert_eq!(status().as_deref(), Some("off"));
+        shared.0.lock().unwrap().config.leave(id);
+        shared.0.lock().unwrap().status.clear();
+        shared.set_status(&now, "offline", "down");
+        assert_eq!(status(), None);
     }
 
     #[test]
