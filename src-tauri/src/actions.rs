@@ -120,9 +120,9 @@ impl Job {
         }
     }
 
-    pub fn execute(self, home: &Path, instance: &str) -> Result<Value, String> {
+    pub fn execute(self, home: &Path, instances: &[String]) -> Result<Value, String> {
         match self {
-            Job::Web(web) => crate::web::execute(web, instance),
+            Job::Web(web) => crate::web::execute(web, instances),
             Job::Text(screen) => screen.execute(),
             Job::FileGet(path) => {
                 let meta = std::fs::metadata(&path).map_err(|_| format!("Fichier introuvable : {}", path.display()))?;

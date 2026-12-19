@@ -17,10 +17,11 @@ mod web;
 #[cfg(windows)]
 mod win;
 
-use config::Config;
+use config::{Config, Place};
 use policy::Mode;
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::webview::{PermissionKind, PermissionResponse};
@@ -29,6 +30,7 @@ use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWi
 #[derive(Clone, Serialize)]
 pub struct Entry {
     at: u64,
+    place: String,
     who: String,
     what: String,
     ok: bool,
@@ -37,7 +39,10 @@ pub struct Entry {
 #[derive(Default)]
 struct Inner {
     config: Config,
-    status: String,
+    /// For each instance: online, offline or off, and why.
+    status: HashMap<u64, (String, String)>,
+    /// The instances a thread already follows.
+    followed: HashSet<u64>,
     error: String,
     log: Vec<Entry>,
 }
@@ -60,18 +65,29 @@ impl Shared {
         }
         tray::refresh();
     }
-    pub fn set_status(&self, status: &str, error: &str) {
-        let mut inner = self.0.lock().unwrap();
-        inner.status = status.into();
-        // Keep the "removed" message while nothing replaces it.
-        if !(status == "off" && error.is_empty()) {
-            inner.error = error.into();
-        }
+    pub fn set_status(&self, place: &Place, status: &str, error: &str) {
+        self.0.lock().unwrap().status.insert(place.id, (status.into(), error.into()));
     }
-    pub fn log(&self, who: &str, what: &str, ok: bool) {
+    /// The connected instances nobody follows yet. The caller must follow them.
+    pub fn to_start(&self) -> Vec<u64> {
+        let mut inner = self.0.lock().unwrap();
+        let ids: Vec<u64> = inner.config.places.iter().filter(|p| !p.token.is_empty() && !inner.followed.contains(&p.id)).map(|p| p.id).collect();
+        inner.followed.extend(&ids);
+        ids
+    }
+    /// The instance as it is now, and whether all is paused. `None`: disconnected, stop following it.
+    pub fn still_follows(&self, id: u64) -> Option<(Place, bool)> {
+        let mut inner = self.0.lock().unwrap();
+        let place = inner.config.place(id).filter(|p| !p.token.is_empty()).cloned();
+        if place.is_none() {
+            inner.followed.remove(&id);
+        }
+        place.map(|p| (p, inner.config.paused))
+    }
+    pub fn log(&self, place: &str, who: &str, what: &str, ok: bool) {
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         let mut inner = self.0.lock().unwrap();
-        inner.log.insert(0, Entry { at, who: who.into(), what: what.chars().take(200).collect(), ok });
+        inner.log.insert(0, Entry { at, place: place.into(), who: who.into(), what: what.chars().take(200).collect(), ok });
         inner.log.truncate(50);
     }
 }
@@ -126,7 +142,7 @@ window.addEventListener("keydown", (e) => {
 struct Home(Url);
 
 /// The microphone is for the user's own Open-Pokko, nothing else: the page asking must be on the very
-/// same origin (scheme, host and port) as the instance this Nest is connected to.
+/// same origin (scheme, host and port) as an instance this Nest is connected to.
 fn may_listen(page: &Url, instance: &str) -> bool {
     let Ok(instance) = Url::parse(instance) else { return false };
     page.scheme() == instance.scheme()
@@ -152,10 +168,15 @@ fn state(window: WebviewWindow, shared: State<Shared>) -> Result<Value, String> 
     guard(&window)?;
     let inner = shared.0.lock().unwrap();
     let c = &inner.config;
+    let places: Vec<Value> = c.places.iter().map(|p| {
+        let (status, error) = inner.status.get(&p.id).cloned().unwrap_or_default();
+        // The token stays here.
+        json!({ "id": p.id, "url": p.url, "host": p.host(), "connected": !p.token.is_empty(), "name": p.name, "mode": p.mode, "remote": p.remote, "control": p.control, "web": p.web, "status": status, "error": error })
+    }).collect();
     Ok(json!({
-        "connected": !c.token.is_empty(), "url": c.url, "name": c.name, "mode": c.mode, "remote": c.remote, "paused": c.paused, "control": c.control, "web": c.web,
+        "connected": c.connected(), "places": places, "active": c.shown().map(|p| p.id), "paused": c.paused,
         "dialog": window.label() == SETTINGS, "opening": OPENING.load(std::sync::atomic::Ordering::Relaxed),
-        "status": inner.status, "error": inner.error, "log": inner.log, "hostname": hostname(),
+        "error": inner.error, "log": inner.log, "hostname": hostname(),
     }))
 }
 
@@ -227,7 +248,12 @@ fn show_instance(window: &WebviewWindow, url: &str, code: &str) -> Result<(), St
 #[tauri::command]
 async fn check_instance(window: WebviewWindow, url: String) -> Result<String, String> {
     guard(&window)?;
-    let url = full_tailnet_name(normalize(&url)?);
+    find_instance(&url)
+}
+
+/// The full address of the Open-Pokko the user means, once it answered.
+fn find_instance(url: &str) -> Result<String, String> {
+    let url = full_tailnet_name(normalize(url)?);
     match link::check(&url) {
         Ok(()) => Ok(url),
         // At home or on Tailscale, many instances only speak http: `https://work:3000` then fails, `http://` works.
@@ -249,39 +275,58 @@ async fn tailnet_machines(window: WebviewWindow) -> Result<Vec<String>, String> 
     Ok(tailnet::machines())
 }
 
+/// Signs in to an instance, a first one or one more, and returns its id.
 #[tauri::command]
-async fn connect(window: WebviewWindow, shared: State<'_, Shared>, url: String, email: String, password: String, name: String) -> Result<(), String> {
+async fn connect(window: WebviewWindow, shared: State<'_, Shared>, url: String, email: String, password: String, name: String) -> Result<u64, String> {
     guard(&window)?;
     let url = normalize(&url)?;
     let name = if name.trim().is_empty() { hostname() } else { name.trim().to_string() };
     let body = json!({ "email": email, "password": password, "name": name, "platform": std::env::consts::OS });
     let answer = link::post(&url, "/api/nest/pair", None, body, 20).map_err(|e| e.1)?;
     let token = answer["token"].as_str().ok_or("Réponse inattendue du serveur. Est-il à jour ?")?.to_string();
-    shared.update(|c| {
-        c.url = url;
-        c.token = token;
-        c.name = name;
-        c.mode = Mode::Ask;
-        c.remote = false;
-        c.paused = false;
-        c.control = false;
-        c.web = false;
-        c.restore.clear();
-    });
-    Ok(())
+    let (mut id, mut old) = (0, String::new());
+    shared.update(|c| (id, old) = c.join(url.clone(), token, name));
+    shared.0.lock().unwrap().status.remove(&id);
+    // Signed in again at the same address: this computer must not be there twice.
+    if !old.is_empty() {
+        let _ = link::post(&url, "/api/nest/leave", Some(&old), json!({}), 10);
+    }
+    give_back(&shared).await;
+    // Added from the settings: the interface behind them changes right away.
+    if window.label() == SETTINGS {
+        let (app, shared) = (window.app_handle().clone(), shared.inner().clone());
+        std::thread::spawn(move || {
+            let _ = open(&app, &shared, id);
+        });
+    }
+    Ok(id)
+}
+
+/// The browser and the control are shared: they stop once no instance may use them.
+async fn give_back(shared: &Shared) {
+    let config = shared.config();
+    if !config.places.iter().any(|p| p.web) {
+        let _ = tauri::async_runtime::spawn_blocking(web::shut).await;
+    }
+    if !config.places.iter().any(|p| p.control) {
+        control::stop().await;
+    }
 }
 
 /// On its way to the web interface: our page shows the Pok waking up rather than the settings.
 /// Stays on once the window navigates, since the web interface takes a moment to replace our page.
 static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn open(window: &WebviewWindow, shared: &Shared) -> Result<(), String> {
+/// Shows an instance in the main window. If its server does not answer, the window stays as it is.
+pub fn open(app: &AppHandle, shared: &Shared, id: u64) -> Result<(), String> {
     use std::sync::atomic::Ordering;
+    let window = app.get_webview_window("main").ok_or("Adresse invalide.")?;
+    let place = shared.config().place(id).cloned().ok_or("Adresse invalide.")?;
     OPENING.store(true, Ordering::Relaxed);
-    let config = shared.config();
-    let opened = link::post(&config.url, "/api/nest/open", Some(&config.token), json!({}), 20)
-        .map_err(|e| e.1)
-        .and_then(|answer| show_instance(window, &config.url, answer["code"].as_str().unwrap_or("")));
+    let opened = link::post(&place.url, "/api/nest/open", Some(&place.token), json!({}), 20).map_err(|e| e.1).and_then(|answer| {
+        shared.update(|c| c.active = id);
+        show_instance(&window, &place.url, answer["code"].as_str().unwrap_or(""))
+    });
     if opened.is_err() {
         OPENING.store(false, Ordering::Relaxed);
     }
@@ -289,13 +334,59 @@ fn open(window: &WebviewWindow, shared: &Shared) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn open_instance(window: WebviewWindow, shared: State<'_, Shared>) -> Result<(), String> {
+async fn open_instance(window: WebviewWindow, shared: State<'_, Shared>, id: u64) -> Result<(), String> {
     guard(&window)?;
-    open(&window, &shared)
+    open(window.app_handle(), &shared, id)?;
+    if window.label() == SETTINGS {
+        let _ = window.close();
+    }
+    Ok(())
+}
+
+/// The server moved: same account, same permissions, new address. Only if it knows this computer.
+#[tauri::command]
+async fn move_instance(window: WebviewWindow, shared: State<'_, Shared>, id: u64, url: String) -> Result<(), String> {
+    guard(&window)?;
+    let url = find_instance(&url)?;
+    let config = shared.config();
+    let mut place = config.place(id).cloned().ok_or("Adresse invalide.")?;
+    if place.url == url {
+        return Ok(());
+    }
+    if config.places.iter().any(|p| p.url == url) {
+        return Err("Cet Open-Pokko est déjà dans ta liste.".into());
+    }
+    place.url = url.clone();
+    link::knows(&place, config.paused).map_err(|(status, message)| match status {
+        401 => "Cet Open-Pokko ne connaît pas cet ordinateur. Ajoute-le plutôt à ta liste.".to_string(),
+        _ => message,
+    })?;
+    shared.update(|c| {
+        if let Some(p) = c.place_mut(id) {
+            p.url = url;
+        }
+    });
+    shared.set_status(&place, "online", "");
+    if shared.config().shown().is_some_and(|p| p.id == id) {
+        let (app, shared) = (window.app_handle().clone(), shared.inner().clone());
+        std::thread::spawn(move || {
+            let _ = open(&app, &shared, id);
+        });
+    }
+    Ok(())
 }
 
 #[tauri::command]
-fn set(window: WebviewWindow, shared: State<Shared>, mode: Option<Mode>, remote: Option<bool>, paused: Option<bool>, web: Option<bool>) -> Result<(), String> {
+fn pause(window: WebviewWindow, shared: State<Shared>, on: bool) -> Result<(), String> {
+    guard(&window)?;
+    shared.update(|c| c.paused = on);
+    link::announce(&shared);
+    Ok(())
+}
+
+/// What the Poks of one instance may do here.
+#[tauri::command]
+async fn set(window: WebviewWindow, shared: State<'_, Shared>, id: u64, mode: Option<Mode>, remote: Option<bool>, web: Option<bool>) -> Result<(), String> {
     guard(&window)?;
     if web == Some(true) && cfg!(windows) {
         return Err("Le navigateur n'est pas encore disponible sous Windows.".into());
@@ -304,14 +395,14 @@ fn set(window: WebviewWindow, shared: State<Shared>, mode: Option<Mode>, remote:
         return Err("Aucun navigateur compatible : installe Chromium, Chrome, Brave ou Edge.".into());
     }
     shared.update(|c| {
-        c.mode = mode.unwrap_or(c.mode);
-        c.remote = remote.unwrap_or(c.remote);
-        c.paused = paused.unwrap_or(c.paused);
-        c.web = web.unwrap_or(c.web);
+        let Some(p) = c.place_mut(id) else { return };
+        p.mode = mode.unwrap_or(p.mode);
+        p.remote = remote.unwrap_or(p.remote);
+        p.web = web.unwrap_or(p.web);
     });
     link::announce(&shared);
     if web == Some(false) {
-        std::thread::spawn(web::shut);
+        give_back(&shared).await;
     }
     Ok(())
 }
@@ -343,7 +434,7 @@ fn autostart(window: WebviewWindow, on: Option<bool>) -> Result<bool, String> {
 #[tauri::command]
 async fn open_browser(window: WebviewWindow, shared: State<'_, Shared>) -> Result<(), String> {
     guard(&window)?;
-    if !shared.config().web {
+    if !shared.config().places.iter().any(|p| p.web) {
         return Err("Active d'abord le navigateur.".into());
     }
     web::open_for_user(None)
@@ -351,51 +442,82 @@ async fn open_browser(window: WebviewWindow, shared: State<'_, Shared>) -> Resul
 
 /// Mouse and keyboard on or off. Turning it on makes the system ask for permission.
 #[tauri::command]
-async fn set_control(window: WebviewWindow, shared: State<'_, Shared>, on: bool) -> Result<(), String> {
+async fn set_control(window: WebviewWindow, shared: State<'_, Shared>, id: u64, on: bool) -> Result<(), String> {
     guard(&window)?;
-    if !on {
-        shared.update(|c| c.control = false);
-        control::stop().await;
-        link::announce(&shared);
-        return Ok(());
-    }
-    let restore = control::start(&shared.config().restore).await?;
+    let restore = if on { Some(control::start(&shared.config().restore).await?) } else { None };
     shared.update(|c| {
-        c.control = true;
-        c.restore = restore;
+        if let Some(p) = c.place_mut(id) {
+            p.control = on;
+        }
+        if let Some(restore) = restore {
+            c.restore = restore;
+        }
     });
+    if !on {
+        give_back(&shared).await;
+    }
     link::announce(&shared);
     Ok(())
 }
 
+/// Leaves one instance. The others stay connected; without any, back to the welcome screens.
 #[tauri::command]
-async fn disconnect(window: WebviewWindow, shared: State<'_, Shared>) -> Result<(), String> {
+async fn disconnect(window: WebviewWindow, shared: State<'_, Shared>, id: u64) -> Result<(), String> {
     guard(&window)?;
-    OPENING.store(false, std::sync::atomic::Ordering::Relaxed);
-    let config = shared.config();
-    let _ = link::post(&config.url, "/api/nest/leave", Some(&config.token), json!({}), 10);
+    let app = window.app_handle();
+    let before = shared.config();
+    let Some(place) = before.place(id).cloned() else { return Ok(()) };
+    let shown = before.shown().is_some_and(|p| p.id == id);
+    if !place.token.is_empty() {
+        let _ = link::post(&place.url, "/api/nest/leave", Some(&place.token), json!({}), 10);
+    }
     shared.update(|c| {
-        c.token.clear();
-        c.control = false;
-        c.web = false;
-        c.restore.clear();
+        c.leave(id);
+        if !c.places.iter().any(|p| p.control) {
+            c.restore.clear();
+        }
     });
-    web::shut();
-    control::stop().await;
-    shared.set_status("off", "");
-    // Forget the web session too.
-    let _ = window.clear_all_browsing_data();
-    leave_settings(window.app_handle(), &shared);
+    shared.0.lock().unwrap().status.remove(&id);
+    give_back(&shared).await;
+    let after = shared.config();
+    if !after.connected() {
+        OPENING.store(false, std::sync::atomic::Ordering::Relaxed);
+        // Forget the web session too.
+        let _ = window.clear_all_browsing_data();
+        leave_settings(app, &shared);
+        return Ok(());
+    }
+    // Only this one's session. Cookies ignore the port: kept if another instance has the same host.
+    let host = |url: &str| Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string));
+    if !after.places.iter().any(|p| host(&p.url) == host(&place.url)) {
+        if let Ok(url) = Url::parse(&place.url) {
+            for cookie in window.cookies_for_url(url).unwrap_or_default() {
+                let _ = window.delete_cookie(cookie);
+            }
+        }
+    }
+    if shown {
+        // Its interface must not stay in the window.
+        let next = after.shown().map_or(0, |p| p.id);
+        if open(app, &shared, next).is_err() {
+            go_home(app);
+        }
+    }
     Ok(())
+}
+
+/// The main window goes back to our own page: the welcome screens, or the settings.
+fn go_home(app: &AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.navigate(app.state::<Home>().0.clone());
+    }
 }
 
 /// Closes the settings window. Once disconnected, the main window goes back to the welcome screens.
 fn leave_settings(app: &AppHandle, shared: &Shared) {
     let Some(settings) = app.get_webview_window(SETTINGS) else { return };
-    if shared.config().token.is_empty() {
-        if let Some(main) = app.get_webview_window("main") {
-            let _ = main.navigate(app.state::<Home>().0.clone());
-        }
+    if !shared.config().connected() {
+        go_home(app);
     }
     let _ = settings.close();
 }
@@ -479,7 +601,7 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
         // Without an answer WebKitGTK refuses the microphone silently, and voice chat never starts.
         .on_permission_request(move |webview, kind| match kind {
             PermissionKind::Microphone => match webview.url() {
-                Ok(page) if may_listen(&page, &shared.config().url) => PermissionResponse::Allow,
+                Ok(page) if shared.config().places.iter().any(|p| !p.token.is_empty() && may_listen(&page, &p.url)) => PermissionResponse::Allow,
                 _ => PermissionResponse::Deny,
             },
             _ => PermissionResponse::Default,
@@ -543,7 +665,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(shared)
-        .invoke_handler(tauri::generate_handler![state, check_instance, tailnet_machines, connect, open_instance, set, set_control, open_browser, disconnect, close_settings, language, autostart])
+        .invoke_handler(tauri::generate_handler![state, check_instance, tailnet_machines, connect, open_instance, move_instance, pause, set, set_control, open_browser, disconnect, close_settings, language, autostart])
         .setup(|app| {
             notify::start(app.handle());
             create_window(app.handle())?;
@@ -553,12 +675,12 @@ fn main() {
             }
             update::start(app.handle());
             // Already connected: go straight to the web interface.
-            let window = app.get_webview_window("main").expect("the window was just created");
             let shared = app.state::<Shared>().inner().clone();
-            if !shared.config().token.is_empty() {
+            if let Some(place) = shared.config().shown().filter(|p| !p.token.is_empty()).cloned() {
+                let app = app.handle().clone();
                 std::thread::spawn(move || {
                     // If the server is down, we simply stay on the settings page.
-                    let _ = open(&window, &shared);
+                    let _ = open(&app, &shared, place.id);
                 });
             }
             Ok(())

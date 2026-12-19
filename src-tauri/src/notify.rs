@@ -5,6 +5,7 @@
 //! The words are French here; the page sends its English ones (`ui/en.js`), so the tray and the
 //! notifications speak the language chosen in the app.
 
+use crate::Shared;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -15,6 +16,8 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 static WORDS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 /// The last notification and when: the same one is not shown twice in a row.
 static LAST: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+/// The instance the last notification is about: a click shows that one.
+static ABOUT: Mutex<Option<u64>> = Mutex::new(None);
 
 pub fn start(app: &AppHandle) {
     let _ = APP.set(app.clone());
@@ -22,6 +25,12 @@ pub fn start(app: &AppHandle) {
     let _ = app.notification().on_action(move |performed| {
         if performed.action_id() == "tap" {
             crate::bring_to_front(&handle);
+            let about = ABOUT.lock().unwrap_or_else(|p| p.into_inner()).take();
+            let shared = handle.state::<Shared>().inner().clone();
+            if let Some(id) = about.filter(|id| shared.config().shown().is_some_and(|p| p.id != *id)) {
+                let handle = handle.clone();
+                std::thread::spawn(move || crate::open(&handle, &shared, id));
+            }
         }
     });
 }
@@ -95,9 +104,10 @@ fn looking(app: &AppHandle) -> bool {
     app.webview_windows().values().any(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
 }
 
-fn show(title: String, body: String) {
+fn show(shared: &Shared, id: u64, title: String, body: String) {
     let Some(app) = APP.get() else { return };
-    if looking(app) {
+    // Looking at another Open-Pokko: the request is not under their eyes.
+    if looking(app) && shared.config().shown().is_some_and(|p| p.id == id) {
         return;
     }
     {
@@ -108,17 +118,27 @@ fn show(title: String, body: String) {
         }
         *last = Some((key, Instant::now()));
     }
+    *ABOUT.lock().unwrap_or_else(|p| p.into_inner()) = Some(id);
     let _ = app.notification().builder().title(title).body(body).show();
 }
 
+/// The Pok's name, with its instance when there are several.
+fn named(shared: &Shared, id: u64, who: &str) -> String {
+    let config = shared.config();
+    match config.place(id).filter(|_| config.places.len() > 1) {
+        Some(place) => format!("{} ({})", tr(who), place.host()),
+        None => tr(who),
+    }
+}
+
 /// A Pok needs the user's yes, in the conversation.
-pub fn ask(who: &str, what: &str) {
-    show(tr("{0} te demande une autorisation").replace("{0}", &tr(who)), tr(what));
+pub fn ask(shared: &Shared, id: u64, who: &str, what: &str) {
+    show(shared, id, tr("{0} te demande une autorisation").replace("{0}", &named(shared, id, who)), tr(what));
 }
 
 /// A Pok waits for the user in its browser: a captcha, a code, a password.
-pub fn help(who: &str) {
-    show(tr("{0} a besoin de toi").replace("{0}", &tr(who)), tr("Fais-le dans la fenêtre du navigateur, puis clique sur « C’est fait » dans la conversation."));
+pub fn help(shared: &Shared, id: u64, who: &str) {
+    show(shared, id, tr("{0} a besoin de toi").replace("{0}", &named(shared, id, who)), tr("Fais-le dans la fenêtre du navigateur, puis clique sur « C’est fait » dans la conversation."));
 }
 
 #[cfg(test)]

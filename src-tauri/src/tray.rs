@@ -78,8 +78,8 @@ pub fn refresh() {
     let Some(items) = guard.as_ref() else { return };
     let _ = items.open.set_text(tr("Ouvrir Pokko Nest"));
     let _ = items.pause.set_text(tr(if config.paused { "Reprendre" } else { "Mettre en pause" }));
-    let _ = items.pause.set_enabled(!config.token.is_empty());
-    let mode = if config.paused { tr("En pause") } else { tr(mode_name(config.mode)) };
+    let _ = items.pause.set_enabled(config.connected());
+    let mode = if config.paused { tr("En pause") } else { tr(mode_name(config.shown().map(|p| p.mode).unwrap_or_default())) };
     let _ = items.mode.set_text(tr("Mode : {0}").replace("{0}", &mode));
     let update = match crate::update::found() {
         Some(version) => tr("Mettre à jour vers {0}").replace("{0}", &version),

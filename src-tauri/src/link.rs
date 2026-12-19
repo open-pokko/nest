@@ -2,7 +2,7 @@
 //! waits for something to do, does it, and sends the answer back.
 
 use crate::actions::{self, Job};
-use crate::config::Config;
+use crate::config::Place;
 use crate::control;
 use crate::policy::{judge, Verdict};
 use crate::screen::Screen;
@@ -46,9 +46,11 @@ pub fn post(url: &str, path: &str, token: Option<&str>, body: Value, timeout: u6
     }
 }
 
-fn handle(shared: &Shared, job: &Value) -> Value {
+/// Does what instance `id` asks, within the permissions given to that one.
+fn handle(shared: &Shared, id: u64, job: &Value) -> Value {
     let home = dirs::home_dir().unwrap_or_default();
-    let config = shared.config();
+    let all = shared.config();
+    let Some(config) = all.place(id) else { return json!({ "error": "Cet ordinateur a été retiré. Reconnecte-le." }) };
     let kind = job["kind"].as_str().unwrap_or("");
     let from_user = job["from"] == "user";
     let who = job["by"].as_str().unwrap_or("Un Pok").to_string();
@@ -56,7 +58,7 @@ fn handle(shared: &Shared, job: &Value) -> Value {
         Ok(parsed) => parsed,
         Err(error) => return json!({ "error": error }),
     };
-    if config.paused {
+    if all.paused {
         return json!({ "error": "L'ordinateur est en pause." });
     }
     // Commands typed on the web need their own switch.
@@ -87,7 +89,7 @@ fn handle(shared: &Shared, job: &Value) -> Value {
             Verdict::Allow => json!({ "verdict": "allow" }),
             Verdict::Ask => {
                 // The user is asked in the conversation: tell them if they are not looking.
-                crate::notify::ask(&who, &parsed.summary());
+                crate::notify::ask(shared, id, &who, &parsed.summary());
                 json!({ "verdict": "ask" })
             }
             Verdict::Deny(reason) => json!({ "verdict": "deny", "error": reason }),
@@ -108,7 +110,7 @@ fn handle(shared: &Shared, job: &Value) -> Value {
     }
     if input {
         // After a restart, take the control back first.
-        match tauri::async_runtime::block_on(control::start(&config.restore)) {
+        match tauri::async_runtime::block_on(control::start(&all.restore)) {
             Ok(restore) => shared.update(|c| c.restore = restore),
             Err(error) => return json!({ "error": error }),
         }
@@ -116,16 +118,17 @@ fn handle(shared: &Shared, job: &Value) -> Value {
     let summary = parsed.summary();
     // A captcha, a code: the Pok waits for the user in the browser.
     if kind == "web_show" {
-        crate::notify::help(&who);
+        crate::notify::help(shared, id, &who);
     }
     let screen = matches!(parsed, Job::Screen);
     let mouse = matches!(parsed, Job::Input(_));
     // A click on a word brings its own picture.
     let shows = mouse || matches!(parsed, Job::Open(_));
-    let mut result = parsed.execute(&home, &config.url);
+    let instances: Vec<String> = all.places.iter().map(|p| p.url.clone()).collect();
+    let mut result = parsed.execute(&home, &instances);
     // The checks made while waiting for you to sign in would fill the log.
     if !(kind == "web_say" || kind == "web_read" && job["args"]["quiet"] == true) {
-        shared.log(if from_user { "Toi" } else { &who }, &summary, result.is_ok());
+        shared.log(config.host(), if from_user { "Toi" } else { &who }, &summary, result.is_ok());
     }
     // With the control on, a Pok gets pictures it can click on, and sees what its action did.
     if config.control && !from_user && result.is_ok() && (screen || shows) {
@@ -159,57 +162,73 @@ pub fn features() -> Vec<&'static str> {
     all
 }
 
-fn describe(config: &Config, hello: bool) -> Value {
-    json!({ "mode": config.mode, "remote": config.remote, "paused": config.paused, "control": config.control && !config.paused, "web": config.web && !config.paused, "hello": hello, "features": features() })
+fn describe(place: &Place, paused: bool, hello: bool) -> Value {
+    json!({ "mode": place.mode, "remote": place.remote, "paused": paused, "control": place.control && !paused, "web": place.web && !paused, "hello": hello, "features": features() })
 }
 
-/// Tells the server about a changed setting right away.
+/// Tells the servers about a changed setting right away.
 pub fn announce(shared: &Shared) {
     let config = shared.config();
-    if config.token.is_empty() {
-        return;
+    for place in config.places.into_iter().filter(|p| !p.token.is_empty()) {
+        std::thread::spawn(move || {
+            let _ = post(&place.url, "/api/nest/poll", Some(&place.token), describe(&place, config.paused, true), 15);
+        });
     }
-    std::thread::spawn(move || {
-        let _ = post(&config.url, "/api/nest/poll", Some(&config.token), describe(&config, true), 15);
-    });
 }
 
-/// Runs for as long as the app is open.
+/// Does the instance at this address know this computer? Used before changing an address.
+pub fn knows(place: &Place, paused: bool) -> Result<(), (u16, String)> {
+    post(&place.url, "/api/nest/poll", Some(&place.token), describe(place, paused, true), 15).map(|_| ())
+}
+
+/// Runs for as long as the app is open: one thread per instance, so that a server that is down never
+/// holds the others back.
 pub fn listen(shared: Shared) {
-    // The first call is answered right away, so "connected" shows without waiting.
-    let mut greeted = false;
     loop {
-        let config = shared.config();
-        if config.token.is_empty() {
-            greeted = false;
-            shared.set_status("off", "");
-            std::thread::sleep(Duration::from_millis(500));
-            continue;
+        for id in shared.to_start() {
+            let shared = shared.clone();
+            std::thread::spawn(move || follow(&shared, id));
         }
-        match post(&config.url, "/api/nest/poll", Some(&config.token), describe(&config, !greeted), 40) {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// Waits for what one instance asks, until it is disconnected.
+fn follow(shared: &Shared, id: u64) {
+    // The address and token greeted: the first call is answered right away, so "connected" shows
+    // without waiting.
+    let mut greeted = None;
+    while let Some((place, paused)) = shared.still_follows(id) {
+        let here = (place.url.clone(), place.token.clone());
+        match post(&place.url, "/api/nest/poll", Some(&place.token), describe(&place, paused, greeted.as_ref() != Some(&here)), 40) {
             Ok(answer) => {
-                greeted = true;
-                shared.set_status("online", "");
+                greeted = Some(here);
+                shared.set_status(&place, "online", "");
                 let job = answer["job"].clone();
                 if job.is_object() {
                     let shared = shared.clone();
                     // Each job on its own thread: a long command doesn't block the next one.
                     std::thread::spawn(move || {
-                        let result = handle(&shared, &job);
-                        let config = shared.config();
+                        let result = handle(&shared, id, &job);
+                        // The address may have changed meanwhile; the instance is the same.
+                        let place = shared.config().place(id).cloned().unwrap_or(place);
                         let body = json!({ "id": job["id"], "result": result });
-                        let _ = post(&config.url, "/api/nest/result", Some(&config.token), body, 60);
+                        let _ = post(&place.url, "/api/nest/result", Some(&place.token), body, 60);
                     });
                 }
             }
             Err((401, _)) => {
-                // Removed from the web interface: forget the token.
-                shared.update(|c| c.token.clear());
-                shared.set_status("off", "Cet ordinateur a été retiré. Reconnecte-le.");
+                // Removed from the web interface: forget the token, unless it was just replaced.
+                shared.update(|c| {
+                    if let Some(p) = c.place_mut(id).filter(|p| p.token == place.token && p.url == place.url) {
+                        p.token.clear();
+                    }
+                });
+                shared.set_status(&place, "off", "Cet ordinateur a été retiré. Reconnecte-le.");
             }
             Err((_, message)) => {
-                greeted = false;
-                shared.set_status("offline", &message);
+                greeted = None;
+                shared.set_status(&place, "offline", &message);
                 std::thread::sleep(Duration::from_secs(5));
             }
         }
@@ -220,29 +239,58 @@ pub fn listen(shared: Shared) {
 mod tests {
     use super::*;
 
+    /// Two instances: the first one careful, the second with everything on.
+    fn two() -> (Shared, u64, u64) {
+        let shared = Shared::default();
+        let mut inner = shared.0.lock().unwrap();
+        let (careful, _) = inner.config.join("http://127.0.0.1:1".into(), "a".into(), "PC".into());
+        let (open, _) = inner.config.join("http://127.0.0.1:2".into(), "b".into(), "PC".into());
+        let place = inner.config.place_mut(open).unwrap();
+        (place.mode, place.remote, place.control, place.web) = (crate::policy::Mode::Bypass, true, true, true);
+        drop(inner);
+        (shared, careful, open)
+    }
+
+    #[test]
+    fn each_instance_has_its_own_permissions() {
+        let (shared, careful, open) = two();
+        for (kind, args) in [("write", json!({ "path": "~/a.txt", "content": "" })), ("run", json!({ "command": "touch /tmp/x" }))] {
+            let job = json!({ "kind": kind, "args": args, "check": true });
+            assert_eq!(handle(&shared, careful, &job)["verdict"], "ask", "{kind}");
+            assert_eq!(handle(&shared, open, &job)["verdict"], "allow", "{kind}");
+        }
+        // Pausing stops all of them, and an instance that left gets nothing.
+        shared.0.lock().unwrap().config.paused = true;
+        let look = json!({ "kind": "app", "args": { "action": "list" }, "check": true });
+        assert!(handle(&shared, open, &look)["error"].as_str().unwrap().contains("pause"));
+        shared.0.lock().unwrap().config.paused = false;
+        shared.0.lock().unwrap().config.leave(open);
+        assert!(handle(&shared, open, &look)["error"].is_string());
+        assert_eq!(handle(&shared, careful, &look)["verdict"], "allow");
+    }
+
     #[test]
     fn the_screen_is_read_only_with_mouse_and_keyboard_on() {
-        let shared = Shared::default();
+        let (shared, id, _) = two();
         for kind in ["screen_read", "click_text"] {
-            let answer = handle(&shared, &json!({ "kind": kind, "args": { "text": "OK" }, "by": "Pip" }));
+            let answer = handle(&shared, id, &json!({ "kind": kind, "args": { "text": "OK" }, "by": "Pip" }));
             assert!(answer["error"].as_str().unwrap_or("").contains("souris"), "{kind}: {answer}");
         }
         // Applications don't need it.
-        let answer = handle(&shared, &json!({ "kind": "app", "args": { "action": "list" }, "check": true }));
+        let answer = handle(&shared, id, &json!({ "kind": "app", "args": { "action": "list" }, "check": true }));
         assert_eq!(answer["verdict"], "allow");
     }
 
     #[test]
     fn files_and_screen_are_for_poks_only() {
-        let shared = Shared::default();
-        shared.0.lock().unwrap().config.remote = true;
-        let answer = handle(&shared, &json!({ "kind": "app", "args": { "action": "list" }, "from": "user" }));
+        let (shared, _, id) = two();
+        let answer = handle(&shared, id, &json!({ "kind": "app", "args": { "action": "list" }, "from": "user" }));
         assert!(answer["error"].is_string(), "{answer}");
     }
 
     #[test]
     fn the_server_learns_what_this_nest_can_do() {
-        let state = describe(&Config::default(), true);
+        let state = describe(&Place::default(), false, true);
         let features: Vec<&str> = state["features"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
         for always in ["file_get", "file_put", "web_fill", "web_upload"] {
             assert!(features.contains(&always), "{always}");

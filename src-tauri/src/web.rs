@@ -288,6 +288,11 @@ fn same_server(a: &str, b: &str) -> bool {
     host(&a) == host(&b) && a.port_or_known_default() == b.port_or_known_default()
 }
 
+/// One of the user's own Open-Pokko.
+fn own(url: &str, instances: &[String]) -> bool {
+    instances.iter().any(|instance| same_server(url, instance))
+}
+
 /// A Pok must never reach the page where its own requests are approved.
 const OWN: &str = "C'est Open-Pokko lui-même : tu n'y as pas accès.";
 
@@ -362,7 +367,7 @@ fn sign_in(url: &str) -> Result<Value, String> {
     Ok(json!({ "output": "Fenêtre de connexion fermée." }))
 }
 
-pub fn execute(web: Web, instance: &str) -> Result<Value, String> {
+pub fn execute(web: Web, instances: &[String]) -> Result<Value, String> {
     if matches!(web, Web::Close) {
         close();
         return Ok(json!({ "output": "Navigateur fermé." }));
@@ -385,7 +390,7 @@ pub fn execute(web: Web, instance: &str) -> Result<Value, String> {
         *guard = Some(Chrome::launch()?);
     }
     let chrome = guard.as_mut().unwrap();
-    let result = chrome.act(web, instance);
+    let result = chrome.act(web, instances);
     if result.is_err() && !chrome.alive() {
         guard.take();
     }
@@ -673,18 +678,18 @@ impl Chrome {
         Ok(value)
     }
 
-    fn act(&mut self, web: Web, instance: &str) -> Result<Value, String> {
+    fn act(&mut self, web: Web, instances: &[String]) -> Result<Value, String> {
         self.attach()?;
         if matches!(web, Web::Click(_) | Web::Type { .. } | Web::Fill { .. } | Web::Upload { .. }) {
             let current = self.evaluate("location.href".into())?;
-            if same_server(current.as_str().unwrap_or(""), instance) {
+            if own(current.as_str().unwrap_or(""), instances) {
                 return Err(OWN.into());
             }
         }
         let (mut find, mut part, mut quiet) = (String::new(), 1, false);
         match web {
             Web::Open(url) => {
-                if same_server(&url, instance) {
+                if own(&url, instances) {
                     return Err(OWN.into());
                 }
                 let answer = self.call("Page.navigate", json!({ "url": url }), true)?;
@@ -701,7 +706,7 @@ impl Chrome {
             // Handled before getting here.
             Web::Close | Web::SignIn(_) => {}
             Web::RecordStart(url) => {
-                if same_server(&url, instance) {
+                if own(&url, instances) {
                     return Err(OWN.into());
                 }
                 self.recorded.clear();

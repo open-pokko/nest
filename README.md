@@ -67,6 +67,14 @@ On GNOME, the icon near the clock needs the *AppIndicator* extension; without it
 
 To change what your Poks may do here, use the laptop button at the bottom left, or press `Ctrl + ,`. The settings open in a small window above the conversation; `Esc` closes it.
 
+### Several Open-Pokkos
+
+Yours at home, a friend's, one for work: in the settings, **Add an Open-Pokko**. They all stay connected at the same time, and **each one has its own permissions**: giving *No limits* to one changes nothing for the others. Pick one in the list to see its settings or open it in the window. **Pause** stops them all.
+
+Your server moved? **Change the address** keeps the connection and the settings, as long as it is the same Open-Pokko.
+
+They share the Poks' browser: the accounts you sign in to there are available to every Open-Pokko you lend it to.
+
 ## You set the limits
 
 <p align="center">
