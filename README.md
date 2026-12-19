@@ -100,6 +100,18 @@ Three switches, all off by default:
 
 And a button, **Pause**: nothing runs at all until you resume.
 
+### A safety net
+
+Who can tell what `find … -exec` is about to do? So on Linux, when a command would ask you, Nest first **tries it away from your files**: nothing is really touched, and the card says what would change (“Deletes 12 files”, “Moves 7 items”). You decide on consequences, not on a command.
+
+And what a Pok deletes, moves, rewrites or creates is **kept aside for 7 days**. Regret it? Press *Undo*, under the answer, in the Journal of Open-Pokko or in the activity log of Nest, or just say “undo that”. What you changed yourself since then is left alone, and named.
+
+- **It is not a promise.** A command can behave differently for real: it finds the Internet, other files a minute later, or notices that it is being tried. The modes above decide, the trial only informs.
+- The trial has no Internet, no keys nor passwords, and can't reach your open programs or the services of the computer. A command that needs them stops early, and the card says so. It lasts at most 6 seconds.
+- Undoing covers the files the trial saw change, and those a Pok writes itself: up to 2 GB for one action, 5 GB in all. Not an email that left, nor an installed package.
+- What is kept is readable by you only, and takes room until it is forgotten. Turn off **Safety net** in the settings to get it back at once.
+- Trying needs [bubblewrap](https://github.com/containers/bubblewrap) 0.11 or later. Without it, or on macOS and Windows, the card is the same as before, and only the files a Pok writes itself can be undone.
+
 <p align="center">
   <img src="docs/settings.png" alt="The settings: modes, what you lend to your Poks, pause and activity log" width="60%">
 </p>

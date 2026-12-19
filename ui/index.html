@@ -213,6 +213,11 @@
   #log p { overflow-wrap: anywhere; color: var(--muted); -webkit-user-select: text; user-select: text; }
   #log time { color: var(--faint); font-variant-numeric: tabular-nums; flex: none; }
   #log .fail p { color: var(--red); }
+  #log button { height: 26px; padding: 0 11px; margin: -2px 0; font-size: 12px; color: var(--muted); flex: none; }
+  #log button:hover { color: var(--text); border-color: var(--muted); }
+  #log .undone p { color: var(--faint); text-decoration: line-through; text-decoration-color: var(--line-2); }
+  #log .undone button { border-color: transparent; color: var(--faint); opacity: 1; cursor: default; }
+  #log .undone strong { color: var(--muted); }
   #log .none { flex-direction: column; align-items: center; gap: 8px; padding: 36px 24px; text-align: center; color: var(--faint); }
 
   dialog { margin: auto; width: min(400px, calc(100vw - 32px)); padding: 24px; border: 1px solid var(--line-2); border-radius: 24px; background: var(--surface); color: var(--text); box-shadow: 0 16px 40px rgb(0 0 0 / .5); }
@@ -242,6 +247,7 @@
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5-12-7.5Z"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
   <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.5a7 7 0 1 0 9 0"/></symbol>
+  <symbol id="i-net" viewBox="0 0 24 24"><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/><path d="M8 5 4 9l4 4"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-notebook" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M9 3v18M12.5 8H16M12.5 12H16"/></symbol>
 </svg>
@@ -342,6 +348,7 @@
       <section>
         <h2>Sur cet ordinateur</h2>
         <div class="card">
+          <label class="item"><svg class="i"><use href="#i-net"/></svg><span class="grow"><b>Filet de sécurité</b><span class="small" id="net-about"></span></span><input type="checkbox" role="switch" id="net"></label>
           <label class="item"><svg class="i"><use href="#i-power"/></svg><span class="grow"><b>Lancer au démarrage</b><span class="small">Pokko Nest démarre avec l’ordinateur, discrètement près de l’horloge. Fermer sa fenêtre le laisse tourner ; « Quitter » l’arrête.</span></span><input type="checkbox" role="switch" id="autostart"></label>
         </div>
       </section>
@@ -474,14 +481,19 @@ function render() {
   $("web").checked = p.web;
   $("accounts").hidden = !p.web;
   $("remote").checked = p.remote;
+  $("net").checked = s.net;
+  $("net-about").textContent = s.tries ? t("Avant de te demander, une commande est essayée à l’écart de tes fichiers : tu vois ce qu’elle changerait. Ensuite, « Défaire » les remet comme avant, pendant 7 jours.") : t("« Défaire » remet comme avant les fichiers qu’un Pok réécrit, pendant 7 jours. Pour essayer aussi les commandes avant de te demander, il faut Linux et bubblewrap 0.11.");
   $("pause").querySelector("use").setAttribute("href", s.paused ? "#i-play" : "#i-pause");
   $("pause").querySelector("span").textContent = s.paused ? t("Reprendre") : many ? t("Tout mettre en pause") : t("Mettre en pause");
   $("home-error").textContent = t(actionError || s.error);
   renderPlaces(p);
   // Only when it changed, so that a selection or a scroll survives the refresh.
-  if (shownLog === (shownLog = JSON.stringify([s.log, many]))) return;
+  if (shownLog === (shownLog = JSON.stringify([s.log, many, s.undo]))) return;
   const first = !seen.size;
-  const lines = s.log.map((line) => {
+  // What can be undone stays listed after a restart, unlike the rest.
+  const known = new Set(s.log.map((line) => line.undo));
+  const older = s.undo.filter((one) => !known.has(one.id)).map((one) => ({ ...one, at: one.id, ok: true, undo: one.id }));
+  const lines = [...s.log, ...older].map((line) => {
     const li = entry(line), key = `${line.at}|${line.who}|${line.what}`;
     if (!first && !seen.has(key)) li.classList.add("new");
     seen.add(key);
@@ -583,7 +595,7 @@ async function leave(one) {
   refresh();
 }
 
-function entry({ at, place: from, who, what, ok }) {
+function entry({ at, place: from, who, what, ok, undo }) {
   const li = document.createElement("li"), text = document.createElement("p"), name = document.createElement("strong"), time = document.createElement("time");
   li.className = ok ? "" : "fail";
   name.textContent = t(who);
@@ -591,7 +603,28 @@ function entry({ at, place: from, who, what, ok }) {
   text.append(name, ` ${t(what)}`);
   if (current.places.length > 1) text.append(` · ${from}`);
   time.textContent = new Date(at).toLocaleTimeString(LANG === "fr" ? "fr-FR" : "en-GB", { hour: "2-digit", minute: "2-digit" });
-  li.append(text, time);
+  li.append(text);
+  const kept = undo && current.undo.find((one) => one.id === undo);
+  if (kept) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = kept.undone ? t("Défait") : t("Défaire");
+    button.disabled = kept.undone;
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      actionError = "";
+      try {
+        const left = await invoke("undo_one", { id: undo });
+        if (left) actionError = t(`Défait en partie. Modifié depuis, donc laissé tel quel : ${left}`);
+      } catch (error) { actionError = error; button.disabled = false; }
+      refresh();
+    });
+    li.classList.toggle("undone", kept.undone);
+    li.append(button);
+  }
+  const today = new Date(at).toDateString() === new Date().toDateString();
+  if (!today) time.textContent = new Date(at).toLocaleDateString(LANG === "fr" ? "fr-FR" : "en-GB", { day: "numeric", month: "short" });
+  li.append(time);
   return li;
 }
 
@@ -773,6 +806,13 @@ $("browser").addEventListener("click", async () => {
   actionError = "";
   try { await invoke("open_browser"); } catch (error) { actionError = error; }
   $("browser").disabled = false;
+  refresh();
+});
+$("net").addEventListener("change", async (e) => {
+  const on = e.target.checked;
+  if (!on && !(await confirm(t("Couper le filet ?"), t("Les commandes ne seront plus essayées avant, et ce qui pouvait être défait est oublié."), t("Couper")))) return (e.target.checked = true);
+  actionError = "";
+  try { await invoke("set_net", { on }); } catch (error) { actionError = error; }
   refresh();
 });
 $("remote").addEventListener("change", (e) => change({ remote: e.target.checked }));

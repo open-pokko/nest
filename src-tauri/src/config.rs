@@ -42,6 +42,8 @@ pub struct Config {
     pub active: u64,
     /// Nothing runs while paused, for any of them. Each one also has its own pause.
     pub paused: bool,
+    /// Nothing is tried first nor kept aside: the safety net is on unless the user turned it off.
+    pub no_net: bool,
     /// Lets the system give the control back without asking again.
     pub restore: String,
 }
@@ -127,7 +129,7 @@ impl Config {
 
 /// Writes beside the file, then puts it in its place: a crash or a full disk never leaves half of the
 /// settings, and the tokens in them are never readable by others, not even for a moment.
-fn replace(path: &Path, content: &[u8]) -> std::io::Result<()> {
+pub fn replace(path: &Path, content: &[u8]) -> std::io::Result<()> {
     let new = path.with_extension("new");
     let _ = std::fs::remove_file(&new);
     let mut options = std::fs::OpenOptions::new();

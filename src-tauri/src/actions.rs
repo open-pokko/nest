@@ -33,6 +33,8 @@ pub enum Job {
     FileGet(PathBuf),
     /// A file of the conversation, put on this computer.
     FilePut(PathBuf, Vec<u8>),
+    /// Puts back what an earlier action changed, by its number.
+    Undo(u64),
 }
 
 impl Job {
@@ -72,6 +74,7 @@ impl Job {
                 }
                 Job::FilePut(resolve(&need("path")?, home), data)
             }
+            "undo" => Job::Undo(args.get("id").and_then(Value::as_u64).ok_or("Il manque « id ».")?),
             other => return Err(format!("Action inconnue : {other}.")),
         })
     }
@@ -100,6 +103,7 @@ impl Job {
             // Sending a file away is reading it; secrets ask.
             Job::FileGet(p) => Action::Read(p),
             Job::FilePut(p, _) => Action::Write(p),
+            Job::Undo(_) => Action::Undo,
         }
     }
 
@@ -117,6 +121,7 @@ impl Job {
             Job::Text(screen) => screen.summary(),
             Job::FileGet(p) => format!("Envoyer {} dans la conversation", p.display()),
             Job::FilePut(p, _) => format!("Recevoir {}", p.display()),
+            Job::Undo(_) => "Défaire".into(),
         }
     }
 
@@ -156,6 +161,8 @@ impl Job {
                 Ok(json!({ "output": format!("{} écrit ({} octets).", path.display(), content.len()) }))
             }
             Job::Run(command) => run(&command, home),
+            // `link` does it: an instance may only undo what its own Poks did.
+            Job::Undo(_) => Err("Il n'y a rien à défaire.".into()),
             Job::Input(input) => {
                 tauri::async_runtime::block_on(crate::control::perform(&input))?;
                 Ok(json!({ "output": "Fait." }))
@@ -187,7 +194,7 @@ fn latest_download(home: &Path) -> Result<PathBuf, String> {
 }
 
 /// The same name if it is free, else « name (2).ext », « name (3).ext »…
-fn free_name(path: &Path) -> PathBuf {
+pub fn free_name(path: &Path) -> PathBuf {
     if !path.exists() {
         return path.into();
     }

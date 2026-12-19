@@ -31,6 +31,8 @@ pub enum Action<'a> {
     Write(&'a Path),
     Run(&'a str),
     Open,
+    /// Putting back what a Pok changed here.
+    Undo,
     /// Mouse and keyboard.
     Input,
     /// A click or some text in the Pok's browser. `true` when it commits to something.
@@ -38,6 +40,11 @@ pub enum Action<'a> {
 }
 
 const PLAN: &str = "L'ordinateur est en mode Plan : tu peux regarder, pas modifier. Propose ton plan à l'utilisateur.";
+
+/// Does this path lead to keys or passwords?
+pub fn secret(path: &Path) -> bool {
+    touches(path, SECRETS)
+}
 
 /// Folders and files that hold keys and passwords.
 const SECRETS: &[&str] = &[
@@ -71,7 +78,7 @@ fn touches(path: &Path, names: &[&str]) -> bool {
 
 /// In Auto mode, a command runs alone only if it is a simple, well-known one that changes nothing.
 /// Anything else asks: guessing which commands are dangerous never works.
-fn harmless(command: &str) -> bool {
+pub fn harmless(command: &str) -> bool {
     const SAFE: &[&str] = &[
         "ls", "pwd", "cat", "head", "tail", "wc", "grep", "rg", "which", "whoami", "date", "uptime", "df", "du", "free", "uname",
         "ps", "echo", "stat", "file", "tree", "id", "hostname", "lsblk", "nproc",
@@ -142,8 +149,8 @@ pub fn judge(mode: Mode, action: &Action, home: &Path) -> Verdict {
             }
         }
         Action::Open => Allow,
-        // A click can do anything: there is no safe way to guess.
-        Action::Input => Ask,
+        // A click can do anything: there is no safe way to guess. And what a Pok undoes, the user may have agreed to.
+        Action::Input | Action::Undo => Ask,
         // In a web page we can tell: sending, paying or signing in asks, the rest doesn't.
         Action::Page(sensitive) => {
             if *sensitive {

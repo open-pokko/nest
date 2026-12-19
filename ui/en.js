@@ -40,6 +40,12 @@ const EN = {
   "Sur cet ordinateur": "On this computer",
   "Le nid se réveille": "The nest is waking up",
   "Sur ton Tailscale": "On your Tailscale",
+  "Filet de sécurité": "Safety net",
+  "Avant de te demander, une commande est essayée à l’écart de tes fichiers : tu vois ce qu’elle changerait. Ensuite, « Défaire » les remet comme avant, pendant 7 jours.": "Before asking you, a command is tried away from your files: you see what it would change. Afterwards, “Undo” puts them back, for 7 days.",
+  "« Défaire » remet comme avant les fichiers qu’un Pok réécrit, pendant 7 jours. Pour essayer aussi les commandes avant de te demander, il faut Linux et bubblewrap 0.11.": "“Undo” puts back the files a Pok rewrites, for 7 days. To also try commands before asking you, Linux and bubblewrap 0.11 are needed.",
+  "Couper le filet ?": "Turn the safety net off?",
+  "Les commandes ne seront plus essayées avant, et ce qui pouvait être défait est oublié.": "Commands will no longer be tried first, and what could be undone is forgotten.",
+  "Couper": "Turn off",
   "Lancer au démarrage": "Start with the computer",
   "Pokko Nest démarre avec l’ordinateur, discrètement près de l’horloge. Fermer sa fenêtre le laisse tourner ; « Quitter » l’arrête.": "Pokko Nest starts with the computer, quietly near the clock. Closing its window keeps it running; “Quit” stops it.",
 
@@ -78,6 +84,9 @@ const EN = {
   "Si ton Open-Pokko a déménagé. Pas besoin de te reconnecter, et tes réglages restent.": "If your Open-Pokko moved. No need to sign in again, and your settings stay.",
   "Enregistrer": "Save",
   "Annuler": "Cancel",
+  "Défaire": "Undo",
+  "Défait": "Undone",
+  "Défait en partie. Modifié depuis, donc laissé tel quel : {0}": "Partly undone. Changed since then, so left as is: {0}",
   "Demander": "Ask",
   "Sans limite": "No limits",
   "Ils regardent et proposent, sans rien changer.": "They look and suggest, without changing anything.",
@@ -150,6 +159,8 @@ const EN = {
   "Il faut le chemin d'un fichier de cet ordinateur, ex. ~/Documents/cv.pdf.": "The path of a file on this computer is needed, e.g. ~/Documents/cv.pdf.",
   "Cet élément n'est pas un champ de fichier : cherche celui qui dit « Parcourir », « Choisir un fichier » ou « Joindre ».": "This item isn’t a file field: look for the one that says “Browse”, “Choose file” or “Attach”.",
   "Donne au moins un champ : { \"Nom\": \"Dupont\" }.": "Give at least one field: { \"Name\": \"Smith\" }.",
+  "Pokko Nest n'a plus de quoi défaire ça : c'est gardé 7 jours.": "Pokko Nest can no longer undo this: it is kept for 7 days.",
+  "Tout a changé depuis : je n'ai touché à rien.": "Everything changed since then: nothing was touched.",
   "La page a changé depuis la demande : relis-la.": "The page changed since the request: read it again.",
 
   // Activity

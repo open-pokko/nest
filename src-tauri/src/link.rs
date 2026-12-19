@@ -7,7 +7,9 @@ use crate::control;
 use crate::policy::{judge, Verdict};
 use crate::screen::Screen;
 use crate::Shared;
+use crate::{trial, undo};
 use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -42,6 +44,52 @@ pub fn post(url: &str, path: &str, token: Option<&str>, body: Value, timeout: u6
         let message = json["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("Le serveur a répondu {status}. Est-il à jour ?"));
         Err((status, message))
     }
+}
+
+/// What an action would change, for the user to decide, and what to keep aside to undo it.
+/// A command is tried on a throwaway copy; a file to write is known without trying.
+fn foresee(job: &Job, home: &Path) -> Option<trial::Outcome> {
+    let mut outcome = trial::Outcome { finished: true, ..Default::default() };
+    let path = match job {
+        Job::Run(command) => return trial::run(command, home),
+        Job::Write(path, content) => match path.symlink_metadata() {
+            Ok(meta) if !meta.is_file() => return None,
+            Ok(meta) if meta.len() == content.len() as u64 && std::fs::read(path).is_ok_and(|old| old == content.as_bytes()) => return Some(outcome),
+            Ok(_) => {
+                outcome.changed.push(path.clone());
+                return Some(outcome);
+            }
+            Err(_) => path.clone(),
+        },
+        Job::FilePut(path, _) => actions::free_name(path),
+        _ => return None,
+    };
+    // The first folder that has to be made, if any: undoing removes it too.
+    outcome.made.push(path.ancestors().take_while(|p| !p.exists()).last().unwrap_or(&path).into());
+    outcome.made_files = 1;
+    Some(outcome)
+}
+
+/// The same for the card in the conversation: only names and numbers, never a content.
+fn told(outcome: &trial::Outcome, tried: bool, home: &Path) -> Value {
+    const SHOWN: usize = 5;
+    let names = |paths: &[PathBuf]| paths.iter().take(SHOWN).map(|p| trial::short(p, home)).collect::<Vec<_>>();
+    let moved = |path: &&PathBuf, arrives: bool| outcome.moved.iter().any(|(a, b)| if arrives { b.starts_with(path) } else { a.starts_with(path) });
+    let only = |paths: &[PathBuf], arrives: bool| paths.iter().filter(|p| !moved(p, arrives)).cloned().collect::<Vec<_>>();
+    let mut said = counts(outcome);
+    said["deleted"] = json!({ "count": said["deleted"], "names": names(&only(&outcome.gone, false)) });
+    said["changed"] = json!({ "count": said["changed"], "names": names(&outcome.changed) });
+    said["moved"] = json!({ "count": said["moved"], "names": outcome.moved.iter().take(SHOWN).map(|(a, b)| [trial::short(a, home), trial::short(b, home)]).collect::<Vec<_>>() });
+    said["created"] = json!({ "count": said["created"], "names": names(&only(&outcome.made, true)) });
+    said["finished"] = outcome.finished.into();
+    said["outside"] = names(&outcome.outside).into();
+    said["tried"] = tried.into();
+    said["undoable"] = undo::can(outcome).into();
+    said
+}
+
+fn counts(outcome: &trial::Outcome) -> Value {
+    json!({ "deleted": outcome.gone_files, "changed": outcome.changed.len(), "moved": outcome.moved.len(), "created": outcome.made_files })
 }
 
 /// Does what instance `id` asks, within the permissions given to that one.
@@ -92,6 +140,12 @@ fn handle(shared: &Shared, id: u64, job: &Value) -> Value {
             }
             Verdict::Deny(reason) => json!({ "verdict": "deny", "error": reason }),
         };
+        // What it would do, seen on a copy: worth the wait only when the user has to decide.
+        if answer["verdict"] == "ask" && !all.no_net {
+            if let Some(outcome) = foresee(&parsed, &home) {
+                answer["trial"] = told(&outcome, matches!(parsed, Job::Run(_)), &home);
+            }
+        }
         // So the user sees what they are agreeing to.
         if let Job::Web(web) = &parsed {
             if let Some((page, element)) = web.subject() {
@@ -123,10 +177,27 @@ fn handle(shared: &Shared, id: u64, job: &Value) -> Value {
     // A click on a word brings its own picture.
     let shows = mouse || matches!(parsed, Job::Open(_));
     let instances: Vec<String> = all.places.iter().map(|p| p.url.clone()).collect();
-    let mut result = parsed.execute(&home, &instances);
+    // What it touches is put aside first. Tried again here: things may have changed since the card.
+    let net = if all.no_net || matches!(parsed, Job::Run(ref c) if crate::policy::harmless(c)) {
+        None
+    } else {
+        foresee(&parsed, &home).and_then(|o| undo::keep(&o).map(|net| (o, net)))
+    };
+    let mut result = match parsed {
+        Job::Undo(number) => undo::undo(number, Some(id)),
+        parsed => parsed.execute(&home, &instances),
+    };
+    // Even when it failed: a command stopped in the middle is the one you want to undo.
+    let mut kept = None;
+    if let Some((outcome, net)) = net {
+        let sure = outcome.whole() && result.as_ref().is_ok_and(|r| r["code"].as_i64().unwrap_or(0) == 0);
+        if let Some((number, whole)) = net.finish(id, config.host(), &who, &summary, sure) {
+            kept = Some((number, json!({ "id": number, "whole": whole, "did": counts(&outcome) })));
+        }
+    }
     // The checks made while waiting for you to sign in would fill the log.
     if !(kind == "web_say" || kind == "web_read" && job["args"]["quiet"] == true) {
-        shared.log(config.host(), if from_user { "Toi" } else { &who }, &summary, result.is_ok());
+        shared.log(config.host(), if from_user { "Toi" } else { &who }, &summary, result.is_ok(), kept.as_ref().map(|k| k.0));
     }
     // With the control on, a Pok gets pictures it can click on, and sees what its action did.
     if config.control && !from_user && result.is_ok() && (screen || shows) {
@@ -144,7 +215,11 @@ fn handle(shared: &Shared, id: u64, job: &Value) -> Value {
             _ => {}
         }
     }
-    result.unwrap_or_else(|error| json!({ "error": error }))
+    let mut answer = result.unwrap_or_else(|error| json!({ "error": error }));
+    if let Some((_, undo)) = kept {
+        answer["undo"] = undo;
+    }
+    answer
 }
 
 /// What this version of Nest knows how to do on this system, beyond commands and files. The server
@@ -326,5 +401,45 @@ mod tests {
             assert!(features.contains(&always), "{always}");
         }
         assert_eq!(features.contains(&"screen_read"), cfg!(target_os = "linux"));
+    }
+
+    #[test]
+    fn undoing_follows_the_mode_and_the_instance() {
+        let (shared, careful, open) = two();
+        let set = |id: u64, mode| shared.0.lock().unwrap().config.place_mut(id).unwrap().mode = mode;
+        let job = |check: bool, approved: bool| json!({ "kind": "undo", "args": { "id": 1 }, "check": check, "approved": approved });
+        use crate::policy::Mode;
+        // Never by a Pok alone, except with No limits; never in Plan, even approved.
+        for (mode, verdict) in [(Mode::Plan, "deny"), (Mode::Ask, "ask"), (Mode::Auto, "ask"), (Mode::Bypass, "allow")] {
+            set(careful, mode);
+            assert_eq!(handle(&shared, careful, &job(true, false))["verdict"], verdict);
+        }
+        set(careful, Mode::Plan);
+        assert!(handle(&shared, careful, &job(false, true))["error"].as_str().unwrap().contains("Plan"));
+        set(careful, Mode::Ask);
+        assert!(handle(&shared, careful, &job(false, false))["error"].as_str().unwrap().contains("accord"));
+        // Saying it comes from the user's hand needs the same switch as a command.
+        let mut typed = job(false, true);
+        typed["from"] = "user".into();
+        assert!(handle(&shared, careful, &typed)["error"].as_str().unwrap().contains("distance"));
+        // Nothing with this number for this instance, and a number is needed.
+        assert!(handle(&shared, careful, &job(false, true))["error"].as_str().unwrap().contains("défaire"));
+        assert!(handle(&shared, open, &json!({ "kind": "undo", "args": {} }))["error"].is_string());
+    }
+
+    #[test]
+    fn a_file_to_write_is_known_without_trying() {
+        let home = std::env::temp_dir().canonicalize().unwrap().join(format!("pokko-foresee-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("a.txt"), "old").unwrap();
+        let seen = |path: &str, content: &str| foresee(&Job::Write(home.join(path), content.into()), &home).unwrap();
+        assert_eq!(seen("a.txt", "new").changed, [home.join("a.txt")]);
+        assert!(seen("a.txt", "old").changed.is_empty());
+        assert_eq!(seen("x/y/b.txt", "new").made, [home.join("x")]);
+        assert!(foresee(&Job::Write(home.clone(), "new".into()), &home).is_none());
+        let card = told(&seen("a.txt", "new"), false, &home);
+        assert_eq!((&card["changed"]["names"][0], &card["tried"], &card["undoable"]), (&json!("~/a.txt"), &json!(false), &json!(true)));
+        assert_eq!(foresee(&Job::FilePut(home.join("a.txt"), vec![]), &home).unwrap().made, [home.join("a (2).txt")]);
+        std::fs::remove_dir_all(&home).unwrap();
     }
 }

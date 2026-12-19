@@ -12,6 +12,8 @@ mod policy;
 mod screen;
 mod tailnet;
 mod tray;
+mod trial;
+mod undo;
 mod update;
 mod web;
 #[cfg(windows)]
@@ -34,6 +36,8 @@ pub struct Entry {
     who: String,
     what: String,
     ok: bool,
+    /// The number to undo it, when something was kept aside.
+    undo: Option<u64>,
 }
 
 #[derive(Default)]
@@ -92,10 +96,10 @@ impl Shared {
         }
         place.map(|p| (p, inner.config.paused))
     }
-    pub fn log(&self, place: &str, who: &str, what: &str, ok: bool) {
+    pub fn log(&self, place: &str, who: &str, what: &str, ok: bool, undo: Option<u64>) {
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         let mut inner = self.0.lock().unwrap();
-        inner.log.insert(0, Entry { at, place: place.into(), who: who.into(), what: what.chars().take(200).collect(), ok });
+        inner.log.insert(0, Entry { at, place: place.into(), who: who.into(), what: what.chars().take(200).collect(), ok, undo });
         inner.log.truncate(50);
     }
 }
@@ -185,6 +189,7 @@ fn state(window: WebviewWindow, shared: State<Shared>) -> Result<Value, String> 
         "connected": c.connected(), "places": places, "active": c.shown().map(|p| p.id), "paused": c.paused,
         "dialog": window.label() == SETTINGS, "opening": OPENING.load(std::sync::atomic::Ordering::Relaxed),
         "error": inner.error, "log": inner.log, "hostname": hostname(),
+        "net": !c.no_net, "tries": trial::ready(), "undo": undo::list(),
     }))
 }
 
@@ -472,6 +477,30 @@ async fn set(window: WebviewWindow, shared: State<'_, Shared>, id: u64, mode: Op
     Ok(())
 }
 
+/// Tries commands on a copy first, and keeps aside what they change. Turning it off forgets what was kept.
+#[tauri::command]
+async fn set_net(window: WebviewWindow, shared: State<'_, Shared>, on: bool) -> Result<(), String> {
+    guard(&window)?;
+    shared.update(|c| c.no_net = !on);
+    if !on {
+        undo::forget();
+    }
+    Ok(())
+}
+
+/// Puts back what an action changed.
+#[tauri::command]
+async fn undo_one(window: WebviewWindow, shared: State<'_, Shared>, id: u64) -> Result<String, String> {
+    guard(&window)?;
+    let host = undo::list().iter().find(|e| e["id"] == id).and_then(|e| e["place"].as_str().map(str::to_string)).unwrap_or_default();
+    let done = undo::undo(id, None);
+    shared.log(&host, "Toi", "Défaire", done.is_ok(), None);
+    let done = done?;
+    // What was left alone is said, the rest shows in the list.
+    let left: Vec<&str> = done["left"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    Ok(left.join(", "))
+}
+
 /// The page tells the app its language, with its English words (none for French).
 #[tauri::command]
 fn language(window: WebviewWindow, words: std::collections::HashMap<String, String>) -> Result<(), String> {
@@ -720,6 +749,15 @@ fn main() {
     let shared = Shared::default();
     shared.0.lock().unwrap().config = Config::load();
     link::listen(&shared);
+    std::thread::spawn(|| {
+        trial::tidy();
+        // Known before the first card: asking bubblewrap takes a moment.
+        trial::available();
+        loop {
+            undo::prune();
+            std::thread::sleep(std::time::Duration::from_secs(3600));
+        }
+    });
 
     let app = tauri::Builder::default()
         // Started again: show the one already running.
@@ -729,7 +767,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(shared)
-        .invoke_handler(tauri::generate_handler![state, check_instance, tailnet_machines, connect, open_instance, move_instance, pause, set, set_control, open_browser, disconnect, close_settings, language, autostart])
+        .invoke_handler(tauri::generate_handler![state, check_instance, tailnet_machines, connect, open_instance, move_instance, pause, set, set_control, open_browser, disconnect, close_settings, language, autostart, set_net, undo_one])
         .setup(|app| {
             notify::start(app.handle());
             create_window(app.handle())?;
