@@ -96,6 +96,11 @@ impl Shared {
         }
         place.map(|p| (p, inner.config.paused))
     }
+    /// May instance `id` have something run here now?
+    pub fn allows(&self, id: u64) -> bool {
+        let inner = self.0.lock().unwrap();
+        !inner.config.paused && inner.config.place(id).is_some_and(|p| !p.token.is_empty() && !p.paused)
+    }
     pub fn log(&self, place: &str, who: &str, what: &str, ok: bool, undo: Option<u64>) {
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         let mut inner = self.0.lock().unwrap();
@@ -673,6 +678,7 @@ pub fn quit(app: &AppHandle) {
 
 /// Before stopping or restarting: the browser and the control of the computer end with Nest.
 pub fn before_exit() {
+    actions::stop_all();
     web::shut();
     tauri::async_runtime::block_on(control::stop());
 }

@@ -185,7 +185,7 @@ fn handle(shared: &Shared, id: u64, job: &Value) -> Value {
     };
     let mut result = match parsed {
         Job::Undo(number) => undo::undo(number, Some(id)),
-        parsed => parsed.execute(&home, &instances),
+        parsed => parsed.execute(&home, &instances, &|| shared.allows(id)),
     };
     // Even when it failed: a command stopped in the middle is the one you want to undo.
     let mut kept = None;
@@ -467,6 +467,35 @@ mod tests {
         shared.0.lock().unwrap().status.clear();
         shared.set_status(&now, "offline", "down");
         assert_eq!(status(), None);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn pausing_or_removing_stops_a_running_command() {
+        let (shared, careful, open) = two();
+        shared.0.lock().unwrap().config.place_mut(careful).unwrap().mode = crate::policy::Mode::Bypass;
+        // Nothing tried on a copy first: only the command itself.
+        shared.0.lock().unwrap().config.no_net = true;
+        type Change = fn(&mut crate::config::Config, u64);
+        let changes: [(u64, Change); 3] = [
+            (open, |c, id| c.place_mut(id).unwrap().paused = true),
+            (open, |c, _| c.paused = true),
+            (careful, |c, id| c.leave(id)),
+        ];
+        for (id, change) in changes {
+            let running = shared.clone();
+            let job = std::thread::spawn(move || handle(&running, id, &json!({ "kind": "run", "args": { "command": "sleep 30" } })));
+            std::thread::sleep(Duration::from_millis(300));
+            let start = std::time::Instant::now();
+            change(&mut shared.0.lock().unwrap().config, id);
+            let answer = job.join().unwrap();
+            assert!(answer["error"].as_str().unwrap().contains("pause"), "{answer}");
+            assert!(start.elapsed() < Duration::from_secs(2));
+            shared.0.lock().unwrap().config.paused = false;
+            if let Some(p) = shared.0.lock().unwrap().config.place_mut(id) {
+                p.paused = false;
+            }
+        }
     }
 
     #[test]
