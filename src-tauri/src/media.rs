@@ -78,7 +78,15 @@ pub fn allow_raising_the_window() {
     if cfg!(target_os = "linux") && prefers_x11(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty())) {
         // SAFETY: called at the start of `main`, while the program is still single-threaded.
         unsafe { std::env::set_var("GDK_BACKEND", "x11") };
+        X11.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+}
+
+static X11: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Did Nest choose X11 for itself? The programs it starts must not inherit it.
+pub fn chose_x11() -> bool {
+    X11.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 fn prefers_x11(set: impl Fn(&str) -> bool) -> bool {

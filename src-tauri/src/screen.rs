@@ -382,12 +382,7 @@ fn launch(entry: &Entry) -> Result<(), String> {
         }
         let mut command = Command::new(program);
         command.args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        // Inside an AppImage, these point into the app and would break the programs we start.
-        if std::env::var_os("APPIMAGE").is_some() {
-            for key in ["LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH", "GTK_PATH", "GIO_MODULE_DIR"] {
-                command.env_remove(key);
-            }
-        }
+        crate::actions::plain_env(&mut command);
         if command.status().is_ok_and(|s| s.success()) {
             return Ok(());
         }

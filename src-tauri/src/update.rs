@@ -112,6 +112,5 @@ fn say(app: &AppHandle, text: &str) {
 }
 
 fn open_page() {
-    let program = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    let _ = std::process::Command::new(program).arg(PAGE).spawn();
+    let _ = crate::actions::open_with_system(PAGE);
 }

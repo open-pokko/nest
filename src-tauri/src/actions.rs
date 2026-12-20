@@ -299,12 +299,7 @@ fn run(command: &str, home: &Path, allowed: &dyn Fn() -> bool) -> Result<Value, 
         c
     };
     shell.current_dir(home).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    // Inside an AppImage, these point into the app and would break the programs we start.
-    for key in ["LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH", "GTK_PATH", "GIO_MODULE_DIR"] {
-        if std::env::var_os("APPIMAGE").is_some() {
-            shell.env_remove(key);
-        }
-    }
+    plain_env(&mut shell);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut shell, 0);
     let mut child = shell.spawn().map_err(|e| e.to_string())?;
@@ -500,15 +495,35 @@ pub fn screenshot() -> Result<Vec<u8>, String> {
     Err("La capture d'écran n'est pas encore disponible sur ce système.".into())
 }
 
+/// The environment of the user's session for the programs Nest starts, without what only Nest needs.
+pub fn plain_env(command: &mut Command) -> &mut Command {
+    // Inside an AppImage, these point into the app and would break the programs we start.
+    if std::env::var_os("APPIMAGE").is_some() {
+        for key in ["LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH", "GTK_PATH", "GIO_MODULE_DIR"] {
+            command.env_remove(key);
+        }
+    }
+    // Chosen for Nest's own window only (see `media`).
+    if crate::media::chose_x11() {
+        command.env_remove("GDK_BACKEND");
+    }
+    command
+}
+
 /// Opens a file or an address with what the system uses for it (the default browser for a link).
 pub fn open_with_system(target: &str) -> Result<(), String> {
+    let mut child = opener(target).spawn().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+pub fn opener(target: &str) -> Command {
     let mut opener = Command::new(if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "rundll32" } else { "xdg-open" });
     if cfg!(windows) {
         opener.arg("url.dll,FileProtocolHandler");
     }
-    let mut child = opener.arg(target).spawn().map_err(|e| e.to_string())?;
-    std::thread::spawn(move || child.wait());
-    Ok(())
+    plain_env(&mut opener).arg(target);
+    opener
 }
 
 #[cfg(test)]
@@ -610,6 +625,15 @@ mod tests {
         std::fs::write(&file, "a").unwrap();
         assert_eq!(free_name(&file), dir.join("cv (2).pdf"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_nest_opens_does_not_get_the_environment_of_the_appimage() {
+        let _env = crate::tests::ENV.lock().unwrap_or_else(|p| p.into_inner());
+        std::env::set_var("APPIMAGE", "/x/Pokko-Nest.AppImage");
+        let removed: Vec<String> = opener("https://example.com").get_envs().filter(|(_, v)| v.is_none()).map(|(k, _)| k.to_string_lossy().into()).collect();
+        std::env::remove_var("APPIMAGE");
+        assert!(removed.contains(&"LD_LIBRARY_PATH".to_string()) && removed.contains(&"GTK_PATH".to_string()), "{removed:?}");
     }
 
     #[test]

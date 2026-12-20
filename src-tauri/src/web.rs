@@ -351,12 +351,7 @@ fn browser() -> Result<std::process::Command, String> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    // Inside an AppImage, these point into the app and would break the browser.
-    if std::env::var_os("APPIMAGE").is_some() {
-        for key in ["LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH", "GTK_PATH", "GIO_MODULE_DIR"] {
-            command.env_remove(key);
-        }
-    }
+    crate::actions::plain_env(&mut command);
     Ok(command)
 }
 
