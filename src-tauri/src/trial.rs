@@ -127,7 +127,7 @@ mod linux {
     pub fn available() -> bool {
         *KNOWN.get_or_init(|| {
             let Some(home) = dirs::home_dir().and_then(|h| h.canonicalize().ok()) else { return false };
-            attempt("true", &home, &[home.clone()]).is_ok_and(|o| o.finished)
+            attempt("true", &home, std::slice::from_ref(&home)).is_ok_and(|o| o.finished)
         })
     }
 
@@ -420,7 +420,7 @@ mod linux {
         }
         let (flag, empty) = (place("flag")?, place("empty")?);
         let shut = scratch.0.join("shut");
-        std::fs::write(&shut, "").and_then(|_| std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0))).map_err(|_| Stop::Unable)?;
+        std::fs::write(&shut, "").and_then(|_| std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o0))).map_err(|_| Stop::Unable)?;
 
         let mut shell = Command::new(bwrap);
         shell.args(["--unshare-user", "--disable-userns", "--unshare-ipc", "--unshare-pid", "--unshare-net", "--unshare-uts", "--unshare-cgroup-try"]);
@@ -860,7 +860,7 @@ mod linux {
             std::fs::create_dir_all(&elsewhere).unwrap();
             let elsewhere = elsewhere.canonicalize().unwrap();
             let roots = [home.clone()];
-            assert_eq!(outside(&format!("rm -rf {}/*", elsewhere.display()), &home, &roots, &[]), [elsewhere.clone()]);
+            assert_eq!(outside(&format!("rm -rf {}/*", elsewhere.display()), &home, &roots, &[]), std::slice::from_ref(&elsewhere));
             // The system cannot be changed without the password: nothing to warn about.
             assert!(outside("cat /etc/hosts > /dev/null; rm ~/Docs/a.txt", &home, &roots, &[]).is_empty());
             // Inside the home, but closed to the trial.

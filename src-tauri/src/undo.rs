@@ -375,7 +375,7 @@ fn room() -> u64 {
     #[cfg(target_os = "linux")]
     {
         let home = dirs::home_dir().unwrap_or_default();
-        return ONE.min(crate::trial::free(&home) / 2);
+        ONE.min(crate::trial::free(&home) / 2)
     }
     #[cfg(not(target_os = "linux"))]
     ONE
@@ -957,13 +957,13 @@ mod tests {
         let big = home.join("film.mkv");
         // Empty inside, so it takes no room here.
         std::fs::File::create(&big).unwrap().set_len(ONE + 1).unwrap();
-        assert!(!can(&outcome(&[big.clone()], &[], &[])));
-        assert!(keep(&outcome(&[big.clone()], &[], &[])).is_none());
+        assert!(!can(&outcome(std::slice::from_ref(&big), &[], &[])));
+        assert!(keep(&outcome(std::slice::from_ref(&big), &[], &[])).is_none());
         // A pipe in the way does not block, a hidden file does not count as kept.
         let name = std::ffi::CString::new(home.join("pipe").to_str().unwrap()).unwrap();
         unsafe { libc::mkfifo(name.as_ptr(), 0o600) };
         assert!(can(&outcome(&[home.join("pipe"), home.join("Photos")], &[], &[])));
-        std::fs::set_permissions(home.join("a.txt"), std::os::unix::fs::PermissionsExt::from_mode(0)).unwrap();
+        std::fs::set_permissions(home.join("a.txt"), std::os::unix::fs::PermissionsExt::from_mode(0o0)).unwrap();
         assert!(!can(&outcome(&[home.join("a.txt")], &[], &[])));
         sweep(&home);
     }
