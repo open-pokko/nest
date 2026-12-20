@@ -748,16 +748,6 @@ fn main() {
     media::allow_raising_the_window();
     let shared = Shared::default();
     shared.0.lock().unwrap().config = Config::load();
-    link::listen(&shared);
-    std::thread::spawn(|| {
-        trial::tidy();
-        // Known before the first card: asking bubblewrap takes a moment.
-        trial::available();
-        loop {
-            undo::prune();
-            std::thread::sleep(std::time::Duration::from_secs(3600));
-        }
-    });
 
     let app = tauri::Builder::default()
         // Started again: show the one already running.
@@ -768,7 +758,19 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(shared)
         .invoke_handler(tauri::generate_handler![state, check_instance, tailnet_machines, connect, open_instance, move_instance, pause, set, set_control, open_browser, disconnect, close_settings, language, autostart, set_net, undo_one])
+        // Only from here on is this the one Nest running: a second launch stops before, and must not
+        // take a job nor tidy the folders of the first one.
         .setup(|app| {
+            link::listen(app.state::<Shared>().inner());
+            std::thread::spawn(|| {
+                trial::tidy();
+                // Known before the first card: asking bubblewrap takes a moment.
+                trial::available();
+                loop {
+                    undo::prune();
+                    std::thread::sleep(std::time::Duration::from_secs(3600));
+                }
+            });
             notify::start(app.handle());
             create_window(app.handle())?;
             // Some desktops have no place for it (GNOME without an extension): the window still works.
