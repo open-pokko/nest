@@ -198,6 +198,14 @@ impl Web {
 
 static BROWSER: Mutex<Option<Chrome>> = Mutex::new(None);
 
+/// The events of the browser we act upon.
+const WANTED: &[&str] = &["Target.targetCreated", "Runtime.bindingCalled", "Page.javascriptDialogOpening", "Page.javascriptDialogClosed"];
+
+/// A question of the page (`confirm`, `prompt`) is the user's to answer, never a Pok's.
+fn asked(text: &str) -> String {
+    format!("La page pose une question (« {text} ») : demande à l'utilisateur d'y répondre dans la fenêtre du navigateur, puis relis la page.")
+}
+
 fn lock() -> std::sync::MutexGuard<'static, Option<Chrome>> {
     BROWSER.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
@@ -421,7 +429,14 @@ pub fn execute(web: Web, instances: &[String]) -> Result<Value, String> {
         *guard = Some(Chrome::launch()?);
     }
     let chrome = guard.as_mut().unwrap();
-    let result = chrome.act(web, instances);
+    let mut result = chrome.act(web, instances);
+    if let Ok(page) = &mut result {
+        // Only the text reaches the Pok.
+        for message in std::mem::take(&mut chrome.said) {
+            let text = page["text"].as_str().unwrap_or("").to_string();
+            page["text"] = format!("{text}\n\nLa page a affiché ce message, fermé depuis : « {message} »").trim_start().into();
+        }
+    }
     if result.is_err() && !chrome.alive() {
         guard.take();
     }
@@ -444,6 +459,12 @@ struct Chrome {
     /// While the user shows a task: what the page script injected, and what it has noted so far.
     recording: Option<String>,
     recorded: Vec<Value>,
+    /// The messages of the page (`alert`) closed during this action, for the Pok to know.
+    said: Vec<String>,
+    /// The message of the page still open, and its kind.
+    dialog: Option<(String, String)>,
+    /// The server only checks on the page: a message is for the user, who may be there.
+    quiet: bool,
 }
 
 impl Drop for Chrome {
@@ -510,8 +531,9 @@ impl Chrome {
                 if buffer.last() == Some(&0) {
                     buffer.pop();
                 }
-                if let Ok(message) = serde_json::from_slice(&buffer) {
-                    if send.send(message).is_err() {
+                if let Ok(message) = serde_json::from_slice::<Value>(&buffer) {
+                    // Only answers and what we act upon: the rest would pile up while nobody asks.
+                    if (message.get("id").is_some() || message["method"].as_str().is_some_and(|m| WANTED.contains(&m))) && send.send(message).is_err() {
                         break;
                     }
                 }
@@ -531,6 +553,9 @@ impl Chrome {
             url: String::new(),
             recording: None,
             recorded: Vec::new(),
+            said: Vec::new(),
+            dialog: None,
+            quiet: false,
         };
         chrome.call("Target.setDiscoverTargets", json!({ "discover": true }), false)?;
         // Only tabs opened from now on are worth following.
@@ -574,6 +599,9 @@ impl Chrome {
                 }
             }
             self.note(&answer);
+            if let Some(error) = self.dialog(&answer) {
+                return Err(error);
+            }
             if answer["id"] != id {
                 continue;
             }
@@ -582,6 +610,38 @@ impl Chrome {
                 None => Ok(answer["result"].clone()),
             };
         }
+    }
+
+    /// A message of the page blocks it until it is closed.
+    fn dialog(&mut self, message: &Value) -> Option<String> {
+        match message["method"].as_str() {
+            Some("Page.javascriptDialogClosed") => self.dialog = None,
+            Some("Page.javascriptDialogOpening") if message["sessionId"] == self.session.as_str() => {
+                let text = message["params"]["message"].as_str().unwrap_or("").chars().take(300).collect();
+                self.dialog = Some((message["params"]["type"].as_str().unwrap_or("").to_string(), text));
+                return self.answer();
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// A plain message, or "leave this page?" when the Pok asked to leave it, has nothing to decide:
+    /// closed. A question is left to the user, and so is everything while the user may be looking.
+    fn answer(&mut self) -> Option<String> {
+        let (kind, text) = self.dialog.clone()?;
+        let plain = matches!(kind.as_str(), "alert" | "beforeunload");
+        if plain && !self.quiet {
+            self.last_id += 1;
+            let close = json!({ "id": self.last_id, "method": "Page.handleJavaScriptDialog", "params": { "accept": true }, "sessionId": self.session });
+            let _ = self.send(close);
+            if kind == "alert" && !text.is_empty() {
+                self.said.push(text);
+            }
+            self.dialog = None;
+            return None;
+        }
+        Some(if plain { "La page affiche un message.".into() } else { asked(&text) })
     }
 
     /// A step the page script noted while the user shows a task.
@@ -614,6 +674,9 @@ impl Chrome {
         let attached = self.call("Target.attachToTarget", json!({ "targetId": wanted, "flatten": true }), false)?;
         self.session = attached["sessionId"].as_str().ok_or("Onglet inaccessible.")?.to_string();
         self.tab = wanted;
+        self.dialog = None;
+        // Without it, a message of the page is never seen, and blocks everything.
+        let _ = self.call("Page.enable", json!({}), true);
         let _ = self.call("Target.activateTarget", json!({ "targetId": self.tab }), false);
         Ok(())
     }
@@ -712,7 +775,17 @@ impl Chrome {
     }
 
     fn act(&mut self, web: Web, instances: &[String]) -> Result<Value, String> {
+        self.said.clear();
+        self.quiet = matches!(web, Web::Read { quiet: true, .. });
         self.attach()?;
+        // What the page did meanwhile: a question may have been answered, or asked.
+        while let Ok(message) = self.messages.try_recv() {
+            self.note(&message);
+            let _ = self.dialog(&message);
+        }
+        if let Some(error) = self.answer() {
+            return Err(error);
+        }
         if matches!(web, Web::Click(_) | Web::Type { .. } | Web::Fill { .. } | Web::Upload { .. }) {
             let current = self.evaluate("location.href".into())?;
             if own(current.as_str().unwrap_or(""), instances) {
@@ -768,7 +841,6 @@ impl Chrome {
                     let _ = self.call("Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": identifier }), true);
                     let _ = self.call("Runtime.removeBinding", json!({ "name": "pokkoRecord" }), true);
                     let _ = self.call("Runtime.disable", json!({}), true);
-                    let _ = self.call("Page.disable", json!({}), true);
                 }
                 let _ = self.evaluate("(() => { window.__pokkoRecording = false; document.getElementById('pokko-rec')?.remove(); return true; })()".into());
                 let steps = std::mem::take(&mut self.recorded);
@@ -943,6 +1015,110 @@ mod tests {
         std::env::remove_var("POKKO_NEST_BROWSER");
         std::env::remove_var("POKKO_NEST_CONFIG");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A browser that answers each request with what `respond` says, and whose events the test can send.
+    #[cfg(unix)]
+    fn fake(respond: impl Fn(&Value) -> Vec<Value> + Send + 'static) -> (Chrome, std::sync::mpsc::Sender<Value>) {
+        use std::io::{BufRead, BufReader};
+        use std::os::fd::FromRawFd;
+        let mut ends = [0i32; 2];
+        assert_eq!(unsafe { libc::pipe(ends.as_mut_ptr()) }, 0);
+        let (send, messages) = std::sync::mpsc::channel();
+        let events = send.clone();
+        let requests = unsafe { std::fs::File::from_raw_fd(ends[0]) };
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(requests);
+            let mut buffer = Vec::new();
+            while reader.read_until(0, &mut buffer).is_ok_and(|n| n > 0) {
+                buffer.pop();
+                for message in respond(&serde_json::from_slice(&buffer).unwrap()) {
+                    let _ = send.send(message);
+                }
+                buffer.clear();
+            }
+        });
+        let chrome = Chrome {
+            child: std::process::Command::new("true").spawn().unwrap(),
+            input: unsafe { std::fs::File::from_raw_fd(ends[1]) },
+            messages,
+            last_id: 0,
+            tab: "T".into(),
+            session: "S".into(),
+            opened: None,
+            elements: Vec::new(),
+            url: String::new(),
+            recording: None,
+            recorded: Vec::new(),
+            said: Vec::new(),
+            dialog: None,
+            quiet: false,
+        };
+        (chrome, events)
+    }
+
+    fn opening(kind: &str, text: &str) -> Value {
+        json!({ "method": "Page.javascriptDialogOpening", "sessionId": "S", "params": { "type": kind, "message": text } })
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_message_of_the_page_is_closed_and_told() {
+        // The page shows a message while it is read; once it is closed, the answer comes.
+        let waiting = Mutex::new(None);
+        let (mut chrome, _) = fake(move |request| match request["method"].as_str() {
+            Some("Runtime.evaluate") => {
+                *waiting.lock().unwrap() = Some(request["id"].clone());
+                vec![opening("alert", "Bienvenue !")]
+            }
+            Some("Page.handleJavaScriptDialog") => vec![json!({ "id": waiting.lock().unwrap().take(), "result": { "result": { "value": 1 } } })],
+            _ => vec![],
+        });
+        let start = Instant::now();
+        assert_eq!(chrome.evaluate("1".into()), Ok(json!(1)));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert_eq!(chrome.said, ["Bienvenue !"]);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_question_of_the_page_is_left_to_the_user() {
+        let closed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = closed.clone();
+        let (mut chrome, events) = fake(move |request| match request["method"].as_str() {
+            Some("Runtime.evaluate") => vec![opening("confirm", "Supprimer le compte ?")],
+            Some("Page.handleJavaScriptDialog") => {
+                seen.store(true, std::sync::atomic::Ordering::SeqCst);
+                vec![]
+            }
+            _ => vec![],
+        });
+        let start = Instant::now();
+        let error = chrome.evaluate("1".into()).unwrap_err();
+        assert!(error.contains("Supprimer le compte ?") && error.contains("utilisateur"), "{error}");
+        assert!(start.elapsed() < Duration::from_secs(2));
+        // Still open: the next action says so at once. Answered by the user: free again.
+        assert!(chrome.answer().is_some());
+        events.send(json!({ "method": "Page.javascriptDialogClosed", "sessionId": "S", "params": {} })).unwrap();
+        let message = chrome.messages.recv().unwrap();
+        assert!(chrome.dialog(&message).is_none() && chrome.answer().is_none());
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!closed.load(std::sync::atomic::Ordering::SeqCst), "never answered for the user");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_message_is_left_alone_while_the_user_may_be_looking() {
+        let (mut chrome, _) = fake(|_| vec![]);
+        chrome.quiet = true;
+        assert!(chrome.dialog(&opening("alert", "Code envoyé")).is_some());
+        assert!(chrome.said.is_empty());
+        // The Pok carries on: closed then.
+        chrome.quiet = false;
+        assert!(chrome.answer().is_none());
+        assert_eq!(chrome.said, ["Code envoyé"]);
+        // A message of another tab is not ours.
+        assert!(chrome.dialog(&json!({ "method": "Page.javascriptDialogOpening", "sessionId": "other", "params": { "type": "confirm" } })).is_none());
     }
 
     #[test]
