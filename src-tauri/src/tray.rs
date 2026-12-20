@@ -9,6 +9,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
 
+#[derive(Clone)]
 struct Items {
     open: MenuItem<Wry>,
     pause: MenuItem<Wry>,
@@ -74,8 +75,7 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
 pub fn refresh() {
     let Some(app) = app() else { return };
     let config = app.state::<Shared>().config();
-    let guard = ITEMS.lock().unwrap_or_else(|p| p.into_inner());
-    let Some(items) = guard.as_ref() else { return };
+    let Some(items) = taken(&ITEMS) else { return };
     let _ = items.open.set_text(tr("Ouvrir Pokko Nest"));
     let _ = items.pause.set_text(tr(if config.paused { "Reprendre" } else { "Mettre en pause" }));
     let _ = items.pause.set_enabled(config.connected());
@@ -87,4 +87,24 @@ pub fn refresh() {
     };
     let _ = items.update.set_text(update);
     let _ = items.quit.set_text(tr("Quitter"));
+}
+
+/// A copy, without keeping the lock: changing a text waits for the main thread, which may itself be
+/// waiting for the lock (a click in the menu, a setting changed in the window).
+fn taken<T: Clone>(slot: &Mutex<Option<T>>) -> Option<T> {
+    slot.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_menu_is_changed_without_holding_its_lock() {
+        let slot = Mutex::new(Some(1));
+        let items = taken(&slot).unwrap();
+        // What the main thread would do meanwhile.
+        assert!(slot.try_lock().is_ok());
+        assert_eq!(items, 1);
+    }
 }
