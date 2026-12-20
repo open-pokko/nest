@@ -330,10 +330,11 @@ fn run(command: &str, home: &Path) -> Result<Value, String> {
         }
         std::thread::sleep(Duration::from_millis(40));
     };
-    // A program left in the background may keep the pipes open: don't wait for it.
+    // A program left in the background may keep the pipes open, and keep printing: don't wait for it.
+    let end = Instant::now() + Duration::from_secs(1);
     let drain = |receiver: std::sync::mpsc::Receiver<Vec<u8>>| {
         let mut all = Vec::new();
-        while let Ok(chunk) = receiver.recv_timeout(Duration::from_millis(200)) {
+        while let Ok(chunk) = receiver.recv_timeout(end.saturating_duration_since(Instant::now()).min(Duration::from_millis(200))) {
             all.extend(chunk);
         }
         decode(&all)
@@ -525,5 +526,14 @@ mod tests {
         assert!(output.contains("é a") && output.contains("two"), "{output}");
         assert_eq!(done["code"], 0);
         assert_eq!(run("exit 3", &home).unwrap()["code"], 3);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_chatty_program_left_in_the_background_does_not_hold_the_answer() {
+        let start = Instant::now();
+        let done = run("(for i in $(seq 1 60); do echo tic; sleep 0.1; done) & echo started", &std::env::temp_dir()).unwrap();
+        assert!(done["output"].as_str().unwrap().contains("started"));
+        assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
     }
 }
