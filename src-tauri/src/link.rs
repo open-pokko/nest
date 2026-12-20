@@ -264,6 +264,24 @@ pub fn listen(shared: &Shared) {
     }
 }
 
+/// Sends what a job gave. The Pok waits for it up to 150 seconds on the server: while the network is
+/// down, try again.
+fn deliver(shared: &Shared, id: u64, place: Place, body: Value) {
+    let end = std::time::Instant::now() + Duration::from_secs(150);
+    let mut place = place;
+    loop {
+        match post(&place.url, "/api/nest/result", Some(&place.token), body.clone(), 60) {
+            Err((0 | 502..=504, _)) if std::time::Instant::now() < end => std::thread::sleep(Duration::from_secs(2)),
+            _ => return,
+        }
+        // The address may have changed meanwhile; the instance is the same. Removed: nobody waits.
+        match shared.config().place(id).filter(|p| !p.token.is_empty()) {
+            Some(now) => place = now.clone(),
+            None => return,
+        }
+    }
+}
+
 /// Waits for what one instance asks, until it is disconnected.
 fn follow(shared: &Shared, id: u64) {
     // The address and token greeted: the first call is answered right away, so "connected" shows
@@ -288,14 +306,7 @@ fn follow(shared: &Shared, id: u64) {
                     // Each job on its own thread: a long command doesn't block the next one.
                     std::thread::spawn(move || {
                         let result = handle(&shared, id, &job);
-                        // The address may have changed meanwhile; the instance is the same.
-                        let place = shared.config().place(id).cloned().unwrap_or(place);
-                        let body = json!({ "id": job["id"], "result": result });
-                        // The Pok is waiting for it: one more try if the network failed.
-                        if let Err((0, _)) = post(&place.url, "/api/nest/result", Some(&place.token), body.clone(), 60) {
-                            std::thread::sleep(Duration::from_secs(2));
-                            let _ = post(&place.url, "/api/nest/result", Some(&place.token), body, 60);
-                        }
+                        deliver(&shared, id, place, json!({ "id": job["id"], "result": result }));
                     });
                 }
             }
@@ -388,6 +399,26 @@ mod tests {
         std::thread::sleep(Duration::from_millis(1500));
         shared.0.lock().unwrap().config.leave(id);
         assert!(calls.load(std::sync::atomic::Ordering::SeqCst) <= 2, "{calls:?}");
+    }
+
+    #[test]
+    fn a_result_waits_for_the_network_to_come_back() {
+        let (listener, url) = local();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let shared = Shared::default();
+        let (id, _) = shared.0.lock().unwrap().config.join(url, "t".into(), "PC".into());
+        let place = shared.config().place(id).cloned().unwrap();
+        // The server is back after 5 seconds.
+        let results = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let got = results.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(5));
+            *got.lock().unwrap() = Some(serve(std::net::TcpListener::bind(address).unwrap(), |_| "{}".into()));
+        });
+        deliver(&shared, id, place, json!({ "id": "x", "result": {} }));
+        let count = results.lock().unwrap().clone().unwrap();
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]
