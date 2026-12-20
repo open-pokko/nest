@@ -636,6 +636,37 @@ mod tests {
         assert!(removed.contains(&"LD_LIBRARY_PATH".to_string()) && removed.contains(&"GTK_PATH".to_string()), "{removed:?}");
     }
 
+    /// What `t()` in `ui/en.js` gives: the exact sentence first, else a sentence with a hole.
+    fn english(text: &str) -> Option<String> {
+        let words: Vec<(String, String)> = include_str!("../../ui/en.js")
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix('"')?.split_once("\": \"").map(|(k, v)| (k.into(), v.trim_end_matches(['"', ',']).into())))
+            .collect();
+        if let Some((_, to)) = words.iter().find(|(k, _)| k == text) {
+            return Some(to.clone());
+        }
+        words.iter().filter_map(|(k, v)| Some((k.split_once("{0}")?, v))).find(|((a, b), _)| text.len() > a.len() + b.len() && text.starts_with(a) && text.ends_with(b)).map(|((a, b), v)| v.replace("{0}", &text[a.len()..text.len() - b.len()]))
+    }
+
+    #[test]
+    fn every_line_of_the_log_is_in_english_too() {
+        let home = home();
+        let jobs = [
+            ("screen", json!({})), ("list", json!({})), ("read", json!({ "path": "~/a" })), ("write", json!({ "path": "~/a" })),
+            ("web_open", json!({ "url": "https://example.com" })), ("web_read", json!({})), ("web_back", json!({})), ("web_show", json!({})),
+            ("web_close", json!({})), ("web_signin", json!({ "url": "https://example.com" })), ("web_record_start", json!({ "url": "https://example.com" })),
+            ("web_record_stop", json!({})), ("screen_read", json!({})), ("click_text", json!({ "text": "OK" })), ("file_get", json!({ "path": "~/a" })),
+            ("app", json!({ "action": "list" })), ("app", json!({ "action": "open", "name": "firefox" })), ("app", json!({ "action": "focus", "name": "firefox" })),
+            ("app", json!({ "action": "close", "name": "firefox" })), ("undo", json!({ "id": 1 })),
+        ];
+        for (kind, args) in jobs {
+            let line = Job::parse(kind, &args, &home).unwrap().summary();
+            let english = english(&line).unwrap_or_default();
+            // No French word left: a sentence with a hole only fills in a name.
+            assert!(!english.is_empty() && ["Navigateur", "Écran", "ouvrir", "fermer", "lire", "enregistr", "fenêtres", "premier plan"].iter().all(|w| !english.contains(w)), "{line} → {english}");
+        }
+    }
+
     #[test]
     fn commands_run_with_their_quotes_and_accents() {
         let home = std::env::temp_dir();

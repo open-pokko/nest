@@ -63,7 +63,12 @@ impl Screen {
         match self {
             Screen::Read => "Écran : lire le texte".into(),
             Screen::ClickText { text, .. } => format!("Écran : cliquer sur « {text} »"),
-            Screen::App { action, name } => format!("Application : {action} {name}"),
+            Screen::App { action, name } => match action.as_str() {
+                "open" => format!("Application : ouvrir {name}"),
+                "focus" => format!("Application : mettre au premier plan {name}"),
+                "close" => format!("Application : fermer {name}"),
+                _ => "Application : lister les fenêtres".into(),
+            },
         }
     }
 
