@@ -51,6 +51,9 @@ const SECRETS: &[&str] = &[
     ".ssh", ".gnupg", ".aws", ".kube", ".password-store", "keyrings", ".mozilla", "google-chrome", "chromium",
     ".netrc", ".npmrc", ".pypirc", ".pgpass", ".git-credentials", "pokko-nest", "id_rsa", "id_ed25519", "id_ecdsa", "shadow",
     ".docker", "gh", "credentials.json", "credentials.toml", ".bash_history", ".zsh_history",
+    // Other browsers, mail, cloud tools and wallets.
+    "BraveSoftware", "bravesoftware", "microsoft-edge", "microsoft edge", "vivaldi", "opera", ".thunderbird", "thunderbird",
+    "gcloud", ".azure", ".vault-token", "kwalletd", "rclone", ".electrum", "electrum",
     // `/proc/*/environ`: the variables of running programs often hold tokens.
     "environ",
     // macOS and Windows.
@@ -237,6 +240,20 @@ mod tests {
         assert_eq!(judged(Mode::Plan, Action::Read(Path::new("/home/sam/notes.txt"))), Verdict::Allow);
         assert!(matches!(judged(Mode::Plan, Action::Run("ls")), Verdict::Deny(_)));
         assert!(matches!(judged(Mode::Plan, Action::Write(Path::new("/home/sam/a"))), Verdict::Deny(_)));
+    }
+
+    #[test]
+    fn browser_profiles_and_stored_passwords_ask_before_being_read() {
+        for path in [
+            ".config/BraveSoftware/Brave-Browser/Default/Cookies", ".config/microsoft-edge/Default/Login Data", ".config/vivaldi/Default/Cookies",
+            ".config/opera/Cookies", ".thunderbird/x.default/logins.json", ".config/gcloud/credentials.db", ".azure/msal_token_cache.json",
+            ".vault-token", ".local/share/kwalletd/kdewallet.kwl", ".config/rclone/rclone.conf", ".electrum/wallets/default_wallet",
+        ] {
+            let path = Path::new("/home/sam").join(path);
+            for mode in [Mode::Plan, Mode::Ask, Mode::Auto] {
+                assert_eq!(judged(mode, Action::Read(&path)), Verdict::Ask, "{}", path.display());
+            }
+        }
     }
 
     #[test]
