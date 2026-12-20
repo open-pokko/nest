@@ -272,6 +272,13 @@ fn follow(shared: &Shared, id: u64) {
     while let Some((place, paused)) = shared.still_follows(id) {
         let here = (place.url.clone(), place.token.clone());
         match post(&place.url, "/api/nest/poll", Some(&place.token), describe(&place, paused, greeted.as_ref() != Some(&here)), 40) {
+            // Open-Pokko always says whether there is a job, even none. Something else answered (the
+            // page of a hotel Wi-Fi): asked again at once, it would be asked hundreds of times a second.
+            Ok(answer) if answer.get("job").is_none() => {
+                greeted = None;
+                shared.set_status(&place, "offline", "Cette adresse répond, mais ce n'est pas Open-Pokko.");
+                std::thread::sleep(Duration::from_secs(5));
+            }
             Ok(answer) => {
                 greeted = Some(here);
                 shared.set_status(&place, "online", "");
@@ -367,6 +374,20 @@ mod tests {
         serve(listener, |_| json!({ "job": { "kind": "file_put", "args": { "base64": "A".repeat(34_000_000) } } }).to_string());
         let answer = post(&url, "/api/nest/poll", Some("t"), json!({}), 30).unwrap();
         assert_eq!(answer["job"]["args"]["base64"].as_str().map(str::len), Some(34_000_000));
+    }
+
+    #[test]
+    fn a_page_that_is_not_open_pokko_is_not_asked_again_and_again() {
+        // A hotel Wi-Fi, a router: 200, but not what Open-Pokko answers.
+        let (listener, url) = local();
+        let calls = serve(listener, |_| "{}".into());
+        let shared = Shared::default();
+        let (id, _) = shared.0.lock().unwrap().config.join(url, "t".into(), "PC".into());
+        let follower = shared.clone();
+        std::thread::spawn(move || follow(&follower, id));
+        std::thread::sleep(Duration::from_millis(1500));
+        shared.0.lock().unwrap().config.leave(id);
+        assert!(calls.load(std::sync::atomic::Ordering::SeqCst) <= 2, "{calls:?}");
     }
 
     #[test]
