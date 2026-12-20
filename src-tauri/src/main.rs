@@ -684,7 +684,13 @@ pub fn quit(app: &AppHandle) {
 pub fn before_exit() {
     actions::stop_all();
     web::end();
-    tauri::async_runtime::block_on(control::stop());
+    give_control_back();
+}
+
+/// On a thread of its own: after an update this runs inside the async runtime, which cannot wait for
+/// itself (a panic, and Nest is gone instead of restarting).
+fn give_control_back() {
+    let _ = std::thread::spawn(|| tauri::async_runtime::block_on(control::stop())).join();
 }
 
 /// Started with the computer: stay near the clock.
@@ -820,6 +826,12 @@ pub(crate) mod tests {
 
     fn url(s: &str) -> Url {
         Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn the_control_is_given_back_from_an_update_too() {
+        // The update is installed inside the async runtime, then Nest restarts.
+        tauri::async_runtime::block_on(async { give_control_back() });
     }
 
     #[test]
