@@ -37,7 +37,7 @@ pub fn post(url: &str, path: &str, token: Option<&str>, body: Value, timeout: u6
     }
     let mut response = request.send_json(body).map_err(|e| (0, format!("Serveur injoignable ({e}).")))?;
     let status = response.status().as_u16();
-    let json: Value = response.body_mut().with_config().limit(20_000_000).read_json().unwrap_or(Value::Null);
+    let json: Value = response.body_mut().with_config().limit(40_000_000).read_json().unwrap_or(Value::Null);
     if (200..300).contains(&status) {
         Ok(json)
     } else {
@@ -324,6 +324,49 @@ mod tests {
         (place.mode, place.remote, place.control, place.web) = (crate::policy::Mode::Bypass, true, true, true);
         drop(inner);
         (shared, careful, open)
+    }
+
+    /// A server answering every request with `answer`, and the number of requests it got.
+    fn serve(listener: std::net::TcpListener, answer: impl Fn(&str) -> String + Send + 'static) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = count.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream);
+                let (mut first, mut length) = (String::new(), 0);
+                let _ = reader.read_line(&mut first);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap_or(0);
+                    }
+                }
+                let _ = reader.by_ref().take(length).read_to_end(&mut Vec::new());
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let body = answer(first.split_whitespace().nth(1).unwrap_or(""));
+                let _ = write!(reader.get_mut(), "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        count
+    }
+
+    fn local() -> (std::net::TcpListener, String) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        (listener, url)
+    }
+
+    #[test]
+    fn a_big_file_from_the_conversation_arrives() {
+        // 25 MB, the most a Pok may send, in base64.
+        let (listener, url) = local();
+        serve(listener, |_| json!({ "job": { "kind": "file_put", "args": { "base64": "A".repeat(34_000_000) } } }).to_string());
+        let answer = post(&url, "/api/nest/poll", Some("t"), json!({}), 30).unwrap();
+        assert_eq!(answer["job"]["args"]["base64"].as_str().map(str::len), Some(34_000_000));
     }
 
     #[test]
