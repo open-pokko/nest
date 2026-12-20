@@ -141,8 +141,13 @@ fn read() -> Result<Seen, String> {
     let full = image::load_from_memory(&png).map_err(|e| format!("Capture illisible : {e}"))?;
     let factor = if full.width() <= 1920 { 2 } else { 1 };
     let big = if factor == 2 { full.resize(full.width() * 2, full.height() * 2, image::imageops::FilterType::Triangle) } else { full.clone() };
-    let file = std::env::temp_dir().join(format!("pokko-nest-screen-{}.png", std::process::id()));
-    big.save(&file).map_err(|e| format!("Capture illisible : {e}"))?;
+    let (file, path) = picture_file().map_err(|e| format!("Capture illisible : {e}"))?;
+    let saved = big.write_to(&mut std::io::BufWriter::new(file), image::ImageFormat::Png);
+    let file = path;
+    saved.map_err(|e| {
+        let _ = std::fs::remove_file(&file);
+        format!("Capture illisible : {e}")
+    })?;
     let out = Command::new(&program)
         .arg(&file)
         .args(["-", "-l", &languages(&program), "--psm", "11", "-c", "tessedit_create_tsv=1"])
@@ -160,6 +165,19 @@ fn read() -> Result<Seen, String> {
         }
     }
     Ok(Seen { lines: found, image, width, height })
+}
+
+/// A new file for the picture, readable only by this user: several Poks may read the screen at once,
+/// and the temporary folder is shared with the other users of the computer.
+fn picture_file() -> std::io::Result<(std::fs::File, PathBuf)> {
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("pokko-nest-screen-{}-{n}.png", std::process::id()));
+    Ok((options.open(&path)?, path))
 }
 
 /// Tesseract's table → lines of words, top to bottom.
@@ -467,6 +485,21 @@ mod tests {
         // Looks like it, but isn't there.
         assert!(find(&lines, "Cancel").is_empty());
         assert!(find(&lines, "noise").is_empty(), "a word read with low confidence is not on the screen");
+    }
+
+    #[test]
+    fn each_reading_of_the_screen_has_its_own_private_picture() {
+        let (_, first) = picture_file().unwrap();
+        let (_, second) = picture_file().unwrap();
+        assert_ne!(first, second);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&first).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        for file in [first, second] {
+            std::fs::remove_file(file).unwrap();
+        }
     }
 
     #[test]
