@@ -799,8 +799,19 @@ fn main() {
             if let Some(place) = shared.config().shown().filter(|p| !p.token.is_empty()).cloned() {
                 let app = app.handle().clone();
                 std::thread::spawn(move || {
-                    // If the server is down, we simply stay on the settings page.
-                    let _ = open(&app, &shared, place.id);
+                    // If the server is down, we simply stay on the settings page. Started with the
+                    // computer, the network often comes a little later: try again while nobody looks.
+                    let mut wait = 2;
+                    while open(&app, &shared, place.id).is_err() {
+                        std::thread::sleep(Duration::from_secs(wait));
+                        wait = (wait * 2).min(30);
+                        let Some(main) = app.get_webview_window("main") else { return };
+                        let ours = main.url().is_ok_and(|u| is_local(&u));
+                        let connected = shared.config().place(place.id).is_some_and(|p| !p.token.is_empty());
+                        if main.is_visible().unwrap_or(true) || !ours || !connected {
+                            return;
+                        }
+                    }
                 });
             }
             Ok(())
