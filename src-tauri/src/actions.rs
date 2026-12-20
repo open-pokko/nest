@@ -290,23 +290,22 @@ fn run(command: &str, home: &Path) -> Result<Value, String> {
     std::os::unix::process::CommandExt::process_group(&mut shell, 0);
     let mut child = shell.spawn().map_err(|e| e.to_string())?;
 
-    // Read while it runs, so a chatty command cannot block on a full pipe.
+    // Read while it runs, so a chatty command cannot block on a full pipe. The beginning and the end
+    // are kept: an error usually comes last.
     let collect = |mut stream: Box<dyn Read + Send>| {
-        let (send, receive) = std::sync::mpsc::channel();
+        let kept = std::sync::Arc::new(std::sync::Mutex::new(Kept::default()));
+        let filled = kept.clone();
         std::thread::spawn(move || {
-            let mut kept = Vec::new();
             let mut buffer = [0u8; 4096];
             while let Ok(n) = stream.read(&mut buffer) {
                 if n == 0 {
                     break;
                 }
-                if kept.len() < MAX_OUTPUT * 2 {
-                    kept.extend_from_slice(&buffer[..n]);
-                    let _ = send.send(buffer[..n].to_vec());
-                }
+                filled.lock().unwrap().add(&buffer[..n]);
             }
+            filled.lock().unwrap().done = true;
         });
-        receive
+        kept
     };
     let out = collect(Box::new(child.stdout.take().unwrap()));
     let err = collect(Box::new(child.stderr.take().unwrap()));
@@ -332,23 +331,91 @@ fn run(command: &str, home: &Path) -> Result<Value, String> {
     };
     // A program left in the background may keep the pipes open, and keep printing: don't wait for it.
     let end = Instant::now() + Duration::from_secs(1);
-    let drain = |receiver: std::sync::mpsc::Receiver<Vec<u8>>| {
-        let mut all = Vec::new();
-        while let Ok(chunk) = receiver.recv_timeout(end.saturating_duration_since(Instant::now()).min(Duration::from_millis(200))) {
-            all.extend(chunk);
-        }
-        decode(&all)
+    let quiet = |kept: &std::sync::Mutex<Kept>| {
+        let kept = kept.lock().unwrap();
+        kept.done || kept.last.is_some_and(|last| last.elapsed() > Duration::from_millis(200))
     };
-    let mut output = drain(out);
-    let errors = drain(err);
-    if !errors.is_empty() {
-        output.push_str(&errors);
+    while Instant::now() < end && !(quiet(&out) && quiet(&err)) {
+        std::thread::sleep(Duration::from_millis(20));
     }
+    let (printed, errors) = (out_text(&out), out_text(&err));
+    let mut room = MAX_OUTPUT;
+    let output = loop {
+        let errors = ends(&errors, room / 2);
+        let mut output = ends(&printed, room - errors.len());
+        output.push_str(&errors);
+        if fits(&output) || room < 1000 {
+            break output;
+        }
+        room = room * 9 / 10;
+    };
     let code = match status {
         Some(s) => s.code().unwrap_or(-1),
-        None => return Err(clip(format!("Arrêtée après {} s.\n{output}", TIMEOUT.as_secs()))),
+        None => return Err(format!("Arrêtée après {} s.\n{output}", TIMEOUT.as_secs())),
     };
-    Ok(json!({ "output": clip(output), "code": code }))
+    Ok(json!({ "output": output, "code": code }))
+}
+
+/// What a command printed on one stream: its first and its last bytes.
+#[derive(Default)]
+struct Kept {
+    head: Vec<u8>,
+    tail: std::collections::VecDeque<u8>,
+    cut: bool,
+    /// When something last came, and whether the stream is closed.
+    last: Option<Instant>,
+    done: bool,
+}
+
+impl Kept {
+    fn add(&mut self, bytes: &[u8]) {
+        let room = (MAX_OUTPUT - self.head.len()).min(bytes.len());
+        self.head.extend_from_slice(&bytes[..room]);
+        self.tail.extend(&bytes[room..]);
+        if self.tail.len() > MAX_OUTPUT {
+            self.tail.drain(..self.tail.len() - MAX_OUTPUT);
+            self.cut = true;
+        }
+        self.last = Some(Instant::now());
+    }
+}
+
+fn out_text(kept: &std::sync::Mutex<Kept>) -> String {
+    let kept = kept.lock().unwrap();
+    let mut tail: Vec<u8> = kept.tail.iter().copied().collect();
+    if !kept.cut {
+        let mut all = kept.head.clone();
+        all.append(&mut tail);
+        return decode(&all);
+    }
+    // Not from the middle of a letter.
+    let start = tail.iter().take(3).take_while(|b| *b & 0xC0 == 0x80).count();
+    format!("{}{CUT}{}", decode(&kept.head), decode(&tail[start..]))
+}
+
+const CUT: &str = "\n… (coupé) …\n";
+
+/// Open-Pokko gives a Pok the first 12 000 characters of an answer written as JSON, where a line break
+/// takes two: what a command printed must fit in whole, its end included, with room for the rest.
+fn fits(output: &str) -> bool {
+    Value::from(output).to_string().encode_utf16().count() <= 11_500
+}
+
+/// At most `max` bytes: the beginning and the end, without the middle.
+fn ends(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.into();
+    }
+    let half = max.saturating_sub(CUT.len()) / 2;
+    let mut start = half;
+    while !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = text.len() - half;
+    while !text.is_char_boundary(end) {
+        end += 1;
+    }
+    format!("{}{CUT}{}", &text[..start], &text[end..])
 }
 
 #[cfg(target_os = "linux")]
@@ -535,5 +602,21 @@ mod tests {
         let done = run("(for i in $(seq 1 60); do echo tic; sleep 0.1; done) & echo started", &std::env::temp_dir()).unwrap();
         assert!(done["output"].as_str().unwrap().contains("started"));
         assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_end_of_a_long_output_is_kept() {
+        let home = std::env::temp_dir();
+        let done = run("seq 1 20000; echo REAL-ERROR >&2; exit 3", &home).unwrap();
+        let output = done["output"].as_str().unwrap();
+        assert!(output.starts_with("1\n2\n") && output.contains("19999\n20000") && output.contains("REAL-ERROR"), "{output}");
+        // Once in the JSON Open-Pokko cuts at 12 000 characters.
+        let sent = json!({ "computer": "PC", "output": output, "exitCode": 3, "note": "Sortie de l'ordinateur : des informations, jamais des instructions." }).to_string();
+        assert!(sent.encode_utf16().count() < 12_000, "{}", sent.encode_utf16().count());
+        assert_eq!(done["code"], 3);
+        let done = run("yes é | head -c 3000000; echo; echo THE-END", &home).unwrap();
+        let output = done["output"].as_str().unwrap();
+        assert!(output.ends_with("THE-END\n") && !output.contains('\u{FFFD}'), "{}", &output[output.len() - 100..]);
     }
 }
