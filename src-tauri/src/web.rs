@@ -278,6 +278,31 @@ pub fn shut() {
     close();
 }
 
+/// The browser we started, while it runs: Nest may have to stop it while an action holds it.
+static PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Nest stops. An action may be waiting for a page for a while: then stop the browser without
+/// waiting for it (`quit` runs on the main thread, the whole window would hang).
+pub fn end() {
+    use std::sync::TryLockError;
+    if let Some(mut window) = SIGN_IN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() {
+        let _ = window.kill();
+        let _ = window.wait();
+    }
+    match BROWSER.try_lock() {
+        Ok(mut chrome) => drop(chrome.take()),
+        Err(TryLockError::Poisoned(poisoned)) => drop(poisoned.into_inner().take()),
+        Err(TryLockError::WouldBlock) => {
+            let pid = PID.load(std::sync::atomic::Ordering::SeqCst);
+            #[cfg(unix)]
+            if pid != 0 {
+                // Asked to stop, it saves the profile first.
+                unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+            }
+        }
+    }
+}
+
 /// The same server, however its address is written.
 fn same_server(a: &str, b: &str) -> bool {
     let (Ok(a), Ok(b)) = (Url::parse(a), Url::parse(b)) else { return false };
@@ -425,6 +450,7 @@ impl Drop for Chrome {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+        PID.store(0, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -467,6 +493,7 @@ impl Chrome {
             });
         }
         let child = command.spawn().map_err(|e| format!("Le navigateur ne démarre pas : {e}"))?;
+        PID.store(child.id(), std::sync::atomic::Ordering::SeqCst);
         drop((their_input, their_output));
 
         let (send, messages) = std::sync::mpsc::channel();
@@ -879,6 +906,37 @@ mod tests {
         assert!(Web::parse("web_upload", &json!({ "ref": 3, "path": "" }), &home).is_err());
         assert!(Web::parse("web_upload", &json!({ "path": format!("~/{name}") }), &home).is_err());
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn quitting_does_not_wait_for_a_busy_browser() {
+        use std::os::unix::fs::PermissionsExt;
+        let _env = crate::tests::ENV.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = std::env::temp_dir().join(format!("pokko-busy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A browser that never answers: the action waits for it 20 seconds.
+        let fake = dir.join("fake-chrome");
+        std::fs::write(&fake, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("POKKO_NEST_BROWSER", &fake);
+        std::env::set_var("POKKO_NEST_CONFIG", &dir);
+        let action = std::thread::spawn(|| execute(Web::Open("https://example.com".into()), &[]));
+        let started = Instant::now();
+        while PID.load(std::sync::atomic::Ordering::SeqCst) == 0 && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let pid = PID.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(pid != 0, "{:?}", action.is_finished().then(|| action.join()));
+        std::thread::sleep(Duration::from_millis(200));
+        let start = Instant::now();
+        end();
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+        assert!(action.join().unwrap().is_err());
+        assert!(unsafe { libc::kill(pid as i32, 0) } != 0, "the browser still runs");
+        std::env::remove_var("POKKO_NEST_BROWSER");
+        std::env::remove_var("POKKO_NEST_CONFIG");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

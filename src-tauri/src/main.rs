@@ -683,7 +683,7 @@ pub fn quit(app: &AppHandle) {
 /// Before stopping or restarting: the browser and the control of the computer end with Nest.
 pub fn before_exit() {
     actions::stop_all();
-    web::shut();
+    web::end();
     tauri::async_runtime::block_on(control::stop());
 }
 
@@ -812,8 +812,11 @@ fn main() {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// For the tests that change the environment of the whole program.
+    pub static ENV: Mutex<()> = Mutex::new(());
 
     fn url(s: &str) -> Url {
         Url::parse(s).unwrap()
@@ -825,6 +828,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         // A file where the folder of the settings should be: nothing can be saved.
         std::fs::write(dir.join("blocked"), "").unwrap();
+        let _env = ENV.lock().unwrap_or_else(|p| p.into_inner());
         let shared = Shared::default();
         let error = || shared.0.lock().unwrap().error.clone();
         std::env::set_var("POKKO_NEST_CONFIG", dir.join("blocked"));
