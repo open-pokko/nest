@@ -246,7 +246,8 @@ fn full_tailnet_name(url: String) -> String {
 
 fn normalize(url: &str) -> Result<String, String> {
     let url = url.trim().trim_end_matches('/');
-    let url = if url.starts_with("http://") || url.starts_with("https://") {
+    let scheme = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    let url = if scheme.starts_with("http://") || scheme.starts_with("https://") {
         url.into()
     } else {
         // No scheme: http at home and on Tailscale, https everywhere else.
@@ -259,7 +260,8 @@ fn normalize(url: &str) -> Result<String, String> {
     if parsed.scheme() == "http" && !private(&host) {
         return Err("Utilise une adresse en https:// : en http, ton mot de passe circulerait en clair.".into());
     }
-    Ok(url)
+    // Copied from the address bar: Open-Pokko is always at the root, whatever page was open.
+    Ok(parsed.origin().ascii_serialization())
 }
 
 /// Replaces the content of the window with the web interface, already logged in.
@@ -848,6 +850,11 @@ mod tests {
         for ok in ["http://work:7531", "http://[fd7a:115c:a1e0::1]:3000", "http://WORK.tail1234.TS.NET", "https://work:7531"] {
             assert!(normalize(ok).is_ok(), "{ok}");
         }
+        // Copied from the address bar, on any page.
+        for copied in ["http://localhost:3000/#/agent/12", "localhost:3000/?x=1", "HTTP://localhost:3000/login", "Http://LocalHost:3000/"] {
+            assert_eq!(normalize(copied).unwrap(), "http://localhost:3000", "{copied}");
+        }
+        assert_eq!(normalize("https://pokko.example.com/#/settings").unwrap(), "https://pokko.example.com");
         for clear in ["http://pokko.example.com", "http://100.128.0.1", "http://8.8.8.8:3000", "http://[2001:db8::1]"] {
             assert!(normalize(clear).is_err(), "{clear}");
         }
