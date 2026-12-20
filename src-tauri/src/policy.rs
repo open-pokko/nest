@@ -124,6 +124,11 @@ pub fn harmless(command: &str) -> bool {
     }
 }
 
+/// A name can be a link: what the arguments really lead to. Commands run in the home.
+fn leads_to_secret(command: &str, home: &Path) -> bool {
+    command.split_whitespace().skip(1).filter(|w| !w.starts_with('-')).any(|w| touches(&resolve(w, home), SECRETS))
+}
+
 pub fn judge(mode: Mode, action: &Action, home: &Path) -> Verdict {
     use Verdict::*;
     if mode == Mode::Bypass {
@@ -150,7 +155,7 @@ pub fn judge(mode: Mode, action: &Action, home: &Path) -> Verdict {
             }
         }
         Action::Run(command) => {
-            if harmless(command) {
+            if harmless(command) && !leads_to_secret(command, home) {
                 Allow
             } else {
                 Ask
@@ -243,6 +248,23 @@ mod tests {
         ] {
             assert_eq!(judged(Mode::Auto, Action::Run(risky)), Verdict::Ask, "{risky}");
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_does_not_hide_a_secret_from_a_harmless_command() {
+        let home = std::env::temp_dir().join(format!("pokko-links-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::write(home.join(".ssh/id_rsa"), "key").unwrap();
+        std::fs::write(home.join("plain.txt"), "hello").unwrap();
+        let home = home.canonicalize().unwrap();
+        std::os::unix::fs::symlink(home.join(".ssh/id_rsa"), home.join("notes.txt")).unwrap();
+        std::os::unix::fs::symlink(home.join(".ssh"), home.join("doc")).unwrap();
+        for risky in ["cat notes.txt", "ls doc", "head -n 3 doc/id_rsa", "wc ~/notes.txt"] {
+            assert_eq!(judge(Mode::Auto, &Action::Run(risky), &home), Verdict::Ask, "{risky}");
+        }
+        assert_eq!(judge(Mode::Auto, &Action::Run("cat plain.txt"), &home), Verdict::Allow);
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
