@@ -63,9 +63,11 @@ impl Shared {
         {
             let mut inner = self.0.lock().unwrap();
             change(&mut inner.config);
-            if let Err(error) = inner.config.save() {
-                inner.error = format!("Réglages non enregistrés : {error}");
-            }
+            // Said while it lasts: once saving works again, the error goes.
+            inner.error = match inner.config.save() {
+                Ok(()) => String::new(),
+                Err(error) => format!("Réglages non enregistrés : {error}"),
+            };
         }
         tray::refresh();
         link::listen(self);
@@ -813,6 +815,24 @@ mod tests {
 
     fn url(s: &str) -> Url {
         Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_saving_error_goes_once_saving_works() {
+        let dir = std::env::temp_dir().join(format!("pokko-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A file where the folder of the settings should be: nothing can be saved.
+        std::fs::write(dir.join("blocked"), "").unwrap();
+        let shared = Shared::default();
+        let error = || shared.0.lock().unwrap().error.clone();
+        std::env::set_var("POKKO_NEST_CONFIG", dir.join("blocked"));
+        shared.update(|c| c.paused = true);
+        assert!(error().contains("non enregistrés"));
+        std::env::set_var("POKKO_NEST_CONFIG", dir.join("fine"));
+        shared.update(|c| c.paused = false);
+        assert_eq!(error(), "");
+        std::env::remove_var("POKKO_NEST_CONFIG");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
