@@ -42,6 +42,16 @@ pub enum Web {
     RecordStop,
 }
 
+/// A text to write in a page, as it is: a letter or a message is longer than a name. Never cut
+/// without a word, which would send half of it.
+fn whole(text: String) -> Result<String, String> {
+    const MAX: usize = 20_000;
+    if text.chars().count() > MAX {
+        return Err(format!("Texte trop long : {MAX} caractères au maximum. Écris-le en plusieurs fois."));
+    }
+    Ok(text)
+}
+
 /// An element of the page, as the Pok named it.
 #[derive(Debug)]
 pub struct Target {
@@ -94,12 +104,13 @@ impl Web {
             }
             "web_read" => Web::Read { find: text("find"), part: args.get("part").and_then(Value::as_u64).unwrap_or(1).clamp(1, 1000), quiet: args["quiet"] == true },
             "web_click" => Web::Click(target()?),
-            "web_type" => Web::Type { target: target()?, text: text("text").chars().take(2000).collect(), submit: args["submit"] == true },
+            "web_type" => Web::Type { target: target()?, text: whole(text("text"))?, submit: args["submit"] == true },
             "web_fill" => {
                 let fields: Vec<(String, String)> = args["fields"]
                     .as_object()
-                    .map(|o| o.iter().map(|(k, v)| (k.trim().chars().take(100).collect(), v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()).chars().take(2000).collect())).filter(|(k, _): &(String, String)| !k.is_empty()).take(40).collect())
+                    .map(|o| o.iter().map(|(k, v)| (k.trim().chars().take(100).collect(), v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))).filter(|(k, _): &(String, String)| !k.is_empty()).take(40).collect())
                     .unwrap_or_default();
+                let fields = fields.into_iter().map(|(k, v)| Ok((k, whole(v)?))).collect::<Result<Vec<_>, String>>()?;
                 if fields.is_empty() {
                     return Err("Donne au moins un champ : { \"Nom\": \"Dupont\" }.".into());
                 }
@@ -932,6 +943,18 @@ mod tests {
         std::env::remove_var("POKKO_NEST_BROWSER");
         std::env::remove_var("POKKO_NEST_CONFIG");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_long_text_is_written_whole_or_not_at_all() {
+        let letter = "Madame, Monsieur, ".repeat(300);
+        let typed = Web::parse("web_type", &json!({ "ref": 1, "text": letter }), Path::new("/")).unwrap();
+        assert!(matches!(typed, Web::Type { text, .. } if text == letter));
+        let filled = Web::parse("web_fill", &json!({ "fields": { "Message": letter } }), Path::new("/")).unwrap();
+        assert!(matches!(filled, Web::Fill { fields, .. } if fields[0].1 == letter));
+        let huge = "x".repeat(20_001);
+        assert!(Web::parse("web_type", &json!({ "ref": 1, "text": huge }), Path::new("/")).is_err());
+        assert!(Web::parse("web_fill", &json!({ "fields": { "Message": huge } }), Path::new("/")).is_err());
     }
 
     #[test]
