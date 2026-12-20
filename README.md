@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-18181c?style=flat-square&labelColor=35353b" alt="MIT license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-18181c?style=flat-square&labelColor=35353b" alt="MITNC-1.0 license"></a>
   <img src="https://img.shields.io/badge/Tauri-2-18181c?style=flat-square&labelColor=35353b" alt="Tauri 2">
   <img src="https://img.shields.io/badge/Linux%20·%20Windows%20·%20macOS-18181c?style=flat-square" alt="Linux, Windows and macOS">
   <img src="https://img.shields.io/badge/status-early-18181c?style=flat-square&labelColor=35353b" alt="Early stage">
@@ -185,4 +185,4 @@ Issues and pull requests are welcome: start with the [guide](https://github.com/
 
 ## License
 
-[MIT](LICENSE)
+[MITNC-1.0](LICENSE): MIT-style terms for everyone except Anthropic, PBC. It is source-available, not an OSI-approved open source license. Third-party code keeps its own license, and versions published before this change stay under MIT.

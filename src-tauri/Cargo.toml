@@ -3,7 +3,7 @@ name = "pokko-nest"
 version = "0.4.2"
 description = "Pokko Nest: lets your Poks work on your computer"
 edition = "2021"
-license = "MIT"
+license = "LicenseRef-MITNC-1.0"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
