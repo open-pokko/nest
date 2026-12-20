@@ -192,6 +192,10 @@ pub fn resolve(path: &str, home: &Path) -> PathBuf {
         Some(rest) => home.join(rest.trim_start_matches(std::path::is_separator)),
         None => home.join(path), // an absolute path replaces `home`
     };
+    real(&full, 0)
+}
+
+fn real(full: &Path, depth: u32) -> PathBuf {
     let mut clean = PathBuf::new();
     for part in full.components() {
         match part {
@@ -205,8 +209,16 @@ pub fn resolve(path: &str, home: &Path) -> PathBuf {
         if matches!(part, Component::Prefix(_)) {
             continue;
         }
-        if let Ok(real) = clean.canonicalize() {
-            clean = plain(real);
+        match clean.canonicalize() {
+            Ok(found) => clean = plain(found),
+            // A link to what does not exist yet: writing through it makes its target.
+            Err(_) if depth < 40 => {
+                if let Ok(target) = std::fs::read_link(&clean) {
+                    let parent = clean.parent().map(Path::to_path_buf).unwrap_or_default();
+                    clean = real(&parent.join(target), depth + 1);
+                }
+            }
+            Err(_) => {}
         }
     }
     clean
@@ -264,6 +276,25 @@ mod tests {
             assert_eq!(judge(Mode::Auto, &Action::Run(risky), &home), Verdict::Ask, "{risky}");
         }
         assert_eq!(judge(Mode::Auto, &Action::Run("cat plain.txt"), &home), Verdict::Allow);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_to_nothing_yet_is_judged_by_where_it_leads() {
+        let home = std::env::temp_dir().join(format!("pokko-dangling-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let home = home.canonicalize().unwrap();
+        std::os::unix::fs::symlink(home.join(".ssh/authorized_keys"), home.join("notes.txt")).unwrap();
+        std::os::unix::fs::symlink(".bashrc", home.join("relative.txt")).unwrap();
+        std::os::unix::fs::symlink("loop-b", home.join("loop-a")).unwrap();
+        std::os::unix::fs::symlink("loop-a", home.join("loop-b")).unwrap();
+        assert_eq!(resolve("notes.txt", &home), home.join(".ssh/authorized_keys"));
+        for name in ["notes.txt", "relative.txt"] {
+            assert_eq!(judge(Mode::Auto, &Action::Write(&resolve(name, &home)), &home), Verdict::Ask, "{name}");
+        }
+        // A loop of links ends.
+        resolve("loop-a/x", &home);
         std::fs::remove_dir_all(&home).unwrap();
     }
 
