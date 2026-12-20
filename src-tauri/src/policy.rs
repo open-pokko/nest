@@ -60,9 +60,16 @@ const SECRETS: &[&str] = &[
 /// Files that run by themselves later: writing there is never harmless.
 const STARTUP: &[&str] = &[
     ".bashrc", ".bash_profile", ".profile", ".zshrc", ".zshenv", ".zprofile", "config.fish", "autostart", "systemd", ".git", "cron.d",
+    ".bash_aliases", ".bash_login", ".bash_logout", ".zlogin", ".zlogout", ".xprofile", ".xinitrc", ".xsession", ".xsessionrc",
+    ".pam_environment", "environment.d", ".vimrc", ".gvimrc", ".exrc", ".vim", ".emacs", ".emacs.d", ".tmux.conf",
+    // Git reads these, and a folder with a `HEAD` is a repository of its own, settings included.
+    ".gitconfig", "HEAD", "head",
     // macOS and Windows.
     "launchagents", "launchdaemons", "startup", "powershell", "windowspowershell",
 ];
+
+/// The same, as folders of the home: their names alone say nothing.
+const STARTUP_IN_HOME: &[&str] = &[".config/git", ".config/fish", ".config/nvim", ".local/share/applications", ".local/bin", "bin"];
 
 fn touches(path: &Path, names: &[&str]) -> bool {
     path.components().any(|c| match c {
@@ -135,7 +142,8 @@ pub fn judge(mode: Mode, action: &Action, home: &Path) -> Verdict {
         _ if mode == Mode::Ask => Ask,
         // Auto from here.
         Action::Write(path) => {
-            if path.starts_with(home) && !touches(path, SECRETS) && !touches(path, STARTUP) {
+            let starts = STARTUP_IN_HOME.iter().any(|folder| path.starts_with(home.join(folder)));
+            if path.starts_with(home) && !touches(path, SECRETS) && !touches(path, STARTUP) && !starts {
                 Allow
             } else {
                 Ask
@@ -239,8 +247,15 @@ mod tests {
 
     #[test]
     fn auto_writes_in_home_but_not_in_sensitive_places() {
-        assert_eq!(judged(Mode::Auto, Action::Write(Path::new("/home/sam/projet/a.txt"))), Verdict::Allow);
-        for path in ["/etc/hosts", "/home/sam/.bashrc", "/home/sam/.ssh/authorized_keys", "/home/sam/.config/autostart/x.desktop", "/home/sam/p/.git/hooks/pre-commit"] {
+        for path in ["/home/sam/projet/a.txt", "/home/sam/projet/config", "/home/sam/projet/bin/x", "/home/sam/.config/app/git"] {
+            assert_eq!(judged(Mode::Auto, Action::Write(Path::new(path))), Verdict::Allow, "{path}");
+        }
+        for path in [
+            "/etc/hosts", "/home/sam/.bashrc", "/home/sam/.ssh/authorized_keys", "/home/sam/.config/autostart/x.desktop", "/home/sam/p/.git/hooks/pre-commit",
+            "/home/sam/HEAD", "/home/sam/p/HEAD", "/home/sam/.gitconfig", "/home/sam/.config/git/config", "/home/sam/.bash_aliases", "/home/sam/.bash_login",
+            "/home/sam/.zlogin", "/home/sam/.xprofile", "/home/sam/.config/environment.d/x.conf", "/home/sam/.config/fish/conf.d/x.fish",
+            "/home/sam/.local/share/applications/firefox.desktop", "/home/sam/.vimrc", "/home/sam/.local/bin/sudo", "/home/sam/bin/ls",
+        ] {
             assert_eq!(judged(Mode::Auto, Action::Write(Path::new(path))), Verdict::Ask, "{path}");
         }
     }
