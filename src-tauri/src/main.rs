@@ -747,6 +747,8 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
             false
         })
         .build()?;
+    #[cfg(target_os = "linux")]
+    media::never_wait_for_the_desktop(&window);
     let handle = app.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {

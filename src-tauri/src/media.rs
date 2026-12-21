@@ -93,6 +93,26 @@ fn prefers_x11(set: impl Fn(&str) -> bool) -> bool {
     set("WAYLAND_DISPLAY") && set("DISPLAY") && !set("GDK_BACKEND") && !set("POKKO_NEST_WAYLAND")
 }
 
+/// Under X11 (GNOME through XWayland, see above), GTK draws a picture only once the desktop said that
+/// the one before was shown. When the desktop forgets one, which happens while a window changes size,
+/// GTK waits for ever: the page works but the window looks frozen. So: draw without waiting.
+#[cfg(target_os = "linux")]
+pub fn never_wait_for_the_desktop(window: &tauri::WebviewWindow) {
+    use gtk::prelude::*;
+    fn apply(window: &gtk::ApplicationWindow) {
+        let Some(surface) = window.window() else { return };
+        if surface.type_().name() == "GdkX11Window" {
+            // SAFETY: a live window of the X11 kind, on the main thread.
+            unsafe { gdk_x11_sys::gdk_x11_window_set_frame_sync_enabled(surface.as_ptr() as *mut _, 0) };
+        }
+    }
+    if let Ok(window) = window.gtk_window() {
+        apply(&window);
+        // Hidden, it may not exist yet for X11.
+        window.connect_realize(apply);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
