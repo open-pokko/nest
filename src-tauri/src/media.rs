@@ -95,21 +95,48 @@ fn prefers_x11(set: impl Fn(&str) -> bool) -> bool {
 
 /// Under X11 (GNOME through XWayland, see above), GTK draws a picture only once the desktop said that
 /// the one before was shown. When the desktop forgets one, which happens while a window changes size,
-/// GTK waits for ever: the page works but the window looks frozen. So: draw without waiting.
+/// GTK waits for ever: the page works but the window looks frozen. So a window that drew nothing for
+/// half a second is told so in its place. Not waiting at all would draw faster than the desktop shows, which
+/// GNOME writes in its journal for every picture. With nothing to draw, the message changes nothing.
 #[cfg(target_os = "linux")]
-pub fn never_wait_for_the_desktop(window: &tauri::WebviewWindow) {
+pub fn never_wait_for_ever(window: &tauri::WebviewWindow) {
     use gtk::prelude::*;
-    fn apply(window: &gtk::ApplicationWindow) {
-        let Some(surface) = window.window() else { return };
-        if surface.type_().name() == "GdkX11Window" {
-            // SAFETY: a live window of the X11 kind, on the main thread.
-            unsafe { gdk_x11_sys::gdk_x11_window_set_frame_sync_enabled(surface.as_ptr() as *mut _, 0) };
+    let Ok(window) = window.gtk_window() else { return };
+    let mut last = -1;
+    gtk::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+        if let (true, Some(surface), Some(clock)) = (window.is_mapped(), window.window(), window.frame_clock()) {
+            let drawn = clock.frame_counter();
+            if drawn == last && surface.type_().name() == "GdkX11Window" {
+                say_it_was_shown(&surface);
+            }
+            last = drawn;
         }
-    }
-    if let Ok(window) = window.gtk_window() {
-        apply(&window);
-        // Hidden, it may not exist yet for X11.
-        window.connect_realize(apply);
+        gtk::glib::ControlFlow::Continue
+    });
+}
+
+/// `_NET_WM_FRAME_DRAWN`, from the window to itself.
+#[cfg(target_os = "linux")]
+fn say_it_was_shown(surface: &gtk::gdk::Window) {
+    use gtk::prelude::*;
+    use x11::xlib;
+    // SAFETY: a live window of the X11 kind and its display, on the main thread; Xlib copies the event.
+    unsafe {
+        let display = gdk_x11_sys::gdk_x11_display_get_xdisplay(surface.display().as_ptr() as *mut _) as *mut xlib::Display;
+        let id = gdk_x11_sys::gdk_x11_window_get_xid(surface.as_ptr() as *mut _);
+        let mut event: xlib::XEvent = std::mem::zeroed();
+        event.client_message = xlib::XClientMessageEvent {
+            type_: xlib::ClientMessage,
+            serial: 0,
+            send_event: xlib::True,
+            display,
+            window: id,
+            message_type: xlib::XInternAtom(display, c"_NET_WM_FRAME_DRAWN".as_ptr(), xlib::False),
+            format: 32,
+            data: xlib::ClientMessageData::new(),
+        };
+        xlib::XSendEvent(display, id, xlib::False, xlib::NoEventMask, &mut event);
+        xlib::XFlush(display);
     }
 }
 
