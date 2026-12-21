@@ -1001,7 +1001,8 @@ mod tests {
         std::env::set_var("POKKO_NEST_CONFIG", &dir);
         let action = std::thread::spawn(|| execute(Web::Open("https://example.com".into()), &[]));
         let started = Instant::now();
-        while PID.load(std::sync::atomic::Ordering::SeqCst) == 0 && started.elapsed() < Duration::from_secs(5) {
+        // A busy machine (the ARM one of GitHub) may take a while to start it.
+        while PID.load(std::sync::atomic::Ordering::SeqCst) == 0 && started.elapsed() < Duration::from_secs(30) {
             std::thread::sleep(Duration::from_millis(20));
         }
         let pid = PID.load(std::sync::atomic::Ordering::SeqCst);
