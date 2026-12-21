@@ -1,6 +1,6 @@
 [package]
 name = "pokko-nest"
-version = "0.5.0"
+version = "0.6.0"
 description = "Pokko Nest: lets your Poks work on your computer"
 edition = "2021"
 license = "LicenseRef-MITNC-1.0"
