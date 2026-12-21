@@ -46,6 +46,9 @@ pub struct Config {
     pub no_net: bool,
     /// Lets the system give the control back without asking again.
     pub restore: String,
+    /// The version the launcher last installed. Still offered afterwards means that it did not take:
+    /// it is then only proposed, or Nest would restart for ever.
+    pub tried: String,
 }
 
 fn file() -> PathBuf {

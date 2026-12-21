@@ -1,6 +1,12 @@
 // French or English: the one chosen here, else the system's. The French text is the key.
 // `{0}` stands for a name or a number, so the sentences written by the app (src-tauri) are covered too.
 const EN = {
+  // Launcher
+  "Recherche de mise à jour": "Looking for an update",
+  "Téléchargement de la mise à jour": "Downloading the update",
+  "Installation, Nest redémarre": "Installing, Nest restarts",
+  "Ouverture": "Opening",
+  "Ouvrir sans attendre": "Open without waiting",
   // Welcome
   "Bienvenue au nid": "Welcome to the nest",
   "Ici, tes Poks sortent du navigateur : ils peuvent travailler sur ton ordinateur, avec les limites que tu choisis.": "Here your Poks leave the browser: they can work on your computer, within the limits you choose.",

@@ -60,7 +60,7 @@
   .step > .link { margin-top: 8px; }
   .step .modes { margin-top: 28px; }
   .step form .main { margin-top: 6px; }
-  .pok { width: 96px; height: 96px; margin-bottom: 24px; }
+  .pok { overflow: visible; width: 96px; height: 96px; margin-bottom: 24px; }
   .pok .face { animation: look 7s ease-in-out infinite; }
   .pok .eyes { transform-box: fill-box; transform-origin: center; animation: blink 4.6s infinite; }
   .hint { display: flex; flex-direction: column; width: 100%; margin-top: 28px; text-align: left; }
@@ -75,7 +75,7 @@
   .step > * { animation: rise .5s var(--ease) both; }
   .step > :nth-child(2) { animation-delay: .07s; } .step > :nth-child(3) { animation-delay: .14s; }
   .step > :nth-child(4) { animation-delay: .21s; } .step > :nth-child(5) { animation-delay: .28s; } .step > :nth-child(6) { animation-delay: .35s; }
-  .step > .pok-wrap, #splash .pok-wrap { margin-bottom: 24px; transform-origin: 50% 90%; animation: land .8s cubic-bezier(.34, 1.56, .64, 1) both, float 4.6s ease-in-out .8s infinite, glow 3.2s ease-in-out infinite; }
+  .step > .pok-wrap, #splash .pok-wrap { margin-bottom: 24px; transform-origin: 50% 90%; will-change: transform; animation: land .8s cubic-bezier(.34, 1.56, .64, 1) both, float 4.6s ease-in-out .8s infinite, glow 3.2s ease-in-out infinite; }
   .pok-wrap .pok { display: block; margin: 0; cursor: pointer; transform-origin: 50% 90%; }
   @keyframes land { 0% { opacity: 0; transform: translateY(-36px) scale(.6); } 55% { opacity: 1; transform: translateY(4px) scale(1.06, .92); } 75% { transform: translateY(-3px) scale(.98, 1.03); } 100% { transform: none; } }
   @keyframes float { 0%, 100% { transform: none; } 50% { transform: translateY(-5px); } }

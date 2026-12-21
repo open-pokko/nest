@@ -258,6 +258,10 @@ pub fn knows(place: &Place, paused: bool) -> Result<(), (u16, String)> {
 /// Follows the connected instances nobody follows yet: one thread each, so that a server that is down
 /// never holds the others back. Called at the start and after every change of the settings.
 pub fn listen(shared: &Shared) {
+    // Nest may still restart into a new version: the launcher calls again once that is settled.
+    if crate::launcher::holds() {
+        return;
+    }
     for id in shared.to_start() {
         let shared = shared.clone();
         std::thread::spawn(move || follow(&shared, id));

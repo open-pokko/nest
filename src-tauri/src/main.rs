@@ -5,6 +5,7 @@ mod actions;
 mod config;
 mod control;
 mod input;
+mod launcher;
 mod link;
 mod media;
 mod notify;
@@ -26,7 +27,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::webview::{PermissionKind, PermissionResponse};
+use tauri::webview::{PageLoadEvent, PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 #[derive(Clone, Serialize)]
@@ -663,7 +664,7 @@ fn show_settings(app: &AppHandle) -> tauri::Result<()> {
 pub fn bring_to_front(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        let Some(window) = handle.get_webview_window("main") else { return };
+        let Some(window) = launcher::window(&handle).or_else(|| handle.get_webview_window("main")) else { return };
         let _ = window.unminimize();
         let _ = window.show();
         // A window manager may only flash the taskbar for a plain focus request; passing briefly
@@ -696,6 +697,7 @@ fn give_control_back() {
 /// Started with the computer: stay near the clock.
 const HIDDEN: &str = "--hidden";
 
+/// Hidden until the launcher is done, or until it is asked for near the clock.
 fn create_window(app: &AppHandle) -> tauri::Result<()> {
     let handle = app.clone();
     let shared = app.state::<Shared>().inner().clone();
@@ -704,7 +706,14 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
         .inner_size(1200.0, 800.0)
         .min_inner_size(400.0, 600.0)
         .center()
-        .visible(!std::env::args().any(|a| a == HIDDEN))
+        .visible(false)
+        // Not a white flash before the first page.
+        .background_color(launcher::BACKGROUND)
+        .on_page_load(|_, page| {
+            if page.event() == PageLoadEvent::Finished && !is_local(page.url()) {
+                launcher::loaded();
+            }
+        })
         .initialization_script(BRIDGE)
         // Lets files be dropped on the chat.
         .disable_drag_drop_handler()
@@ -773,10 +782,14 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(shared)
-        .invoke_handler(tauri::generate_handler![state, check_instance, tailnet_machines, connect, open_instance, move_instance, pause, set, set_control, open_browser, disconnect, close_settings, language, autostart, set_net, undo_one])
+        .invoke_handler(tauri::generate_handler![state, check_instance, tailnet_machines, connect, open_instance, move_instance, pause, set, set_control, open_browser, disconnect, close_settings, language, autostart, set_net, undo_one, launcher::launching, launcher::skip_update])
         // Only from here on is this the one Nest running: a second launch stops before, and must not
         // take a job nor tidy the folders of the first one.
         .setup(|app| {
+            let hidden = std::env::args().any(|a| a == HIDDEN);
+            if !hidden {
+                launcher::show(app.handle());
+            }
             link::listen(app.state::<Shared>().inner());
             std::thread::spawn(|| {
                 trial::tidy();
@@ -793,16 +806,24 @@ fn main() {
             if let Err(error) = tray::start(app.handle()) {
                 eprintln!("No tray icon: {error}");
             }
-            update::start(app.handle());
             // Already connected: go straight to the web interface.
             let shared = app.state::<Shared>().inner().clone();
+            let mut opened = None;
             if let Some(place) = shared.config().shown().filter(|p| !p.token.is_empty()).cloned() {
+                let (tell, told) = std::sync::mpsc::channel();
+                opened = Some(told);
+                let shared = shared.clone();
                 let app = app.handle().clone();
                 std::thread::spawn(move || {
                     // If the server is down, we simply stay on the settings page. Started with the
                     // computer, the network often comes a little later: try again while nobody looks.
                     let mut wait = 2;
-                    while open(&app, &shared, place.id).is_err() {
+                    loop {
+                        let done = open(&app, &shared, place.id).is_ok();
+                        let _ = tell.send(done);
+                        if done {
+                            return;
+                        }
                         std::thread::sleep(Duration::from_secs(wait));
                         wait = (wait * 2).min(30);
                         let Some(main) = app.get_webview_window("main") else { return };
@@ -813,6 +834,11 @@ fn main() {
                         }
                     }
                 });
+            }
+            if hidden {
+                update::start(app.handle(), false);
+            } else {
+                launcher::run(app.handle(), &shared, opened);
             }
             Ok(())
         })
