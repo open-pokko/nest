@@ -53,8 +53,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      # They install while Rust and its cache arrive.
       - name: System libraries
+        id: system
         if: runner.os == 'Linux'
+        background: true
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev patchelf file xdg-utils
@@ -69,6 +72,8 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      - wait: system
+      # Before the build, not beside it: some tests measure time, and a machine with every core busy makes them fail.
       - run: npm test
 
       - name: Build
@@ -90,7 +95,13 @@ jobs:
           fi
           # Nothing left from an older build in the cache.
           find src-tauri/target -type d -path '*/release/bundle' -prune -exec rm -rf {} +
-          npx tauri build --bundles "$BUNDLES" --config version.json ${TARGET:+--target "$TARGET"}
+          # For the Mac, Tauri compiles one processor, then the other. Asked for both at once, cargo does them side by side.
+          # Only once the tests have written gen/schemas: each processor writes the same files there, and could read them half done.
+          both=()
+          if [ "$TARGET" = universal-apple-darwin ] && [ -s src-tauri/gen/schemas/capabilities.json ]; then
+            both=(-- --target aarch64-apple-darwin --target x86_64-apple-darwin)
+          fi
+          npx tauri build --bundles "$BUNDLES" --config version.json ${TARGET:+--target "$TARGET"} "${both[@]}"
           mkdir out
           # Only the app: the AppImage tools (linuxdeploy-*.AppImage) are downloaded under bundle/ too.
           find src-tauri/target -path '*/release/bundle/*' -type f -name 'Pokko Nest*' \( -name '*.AppImage' -o -name '*.deb' -o -name '*-setup.exe' -o -name '*.dmg' \) > found
