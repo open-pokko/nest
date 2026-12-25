@@ -18,6 +18,10 @@ defaults:
   run:
     shell: bash
 
+env:
+  # Nobody runs a debugger here. Without its data, the tests compile faster and the caches are much smaller.
+  CARGO_PROFILE_DEV_DEBUG: 0
+
 jobs:
   test:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
@@ -30,8 +34,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev
       - uses: dtolnay/rust-toolchain@stable
+      # Only main saves: what a tag saves, no other release can read, and it pushes the useful caches out.
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: src-tauri
       - run: npm test
 
@@ -65,8 +71,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      # Only main saves: what a tag saves, no other release can read, and it pushes the useful caches out.
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: src-tauri
       - run: npm ci
       - run: npm test
